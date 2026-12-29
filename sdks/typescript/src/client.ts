@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { APIError, InvalidRUCError, NetworkError, isTemporary, responseError } from "./errors.ts";
+
 const rucSchema = z.string().regex(/^[0-9]{11}$/);
 const taxpayerSchema = z
   .object({
@@ -26,16 +28,21 @@ const taxpayerSchema = z
     zoneCode: zone_code,
     zoneType: zone_type,
   }));
+/** A taxpayer as SUNAT publishes it. A value that SUNAT leaves empty is null. */
 export interface Taxpayer {
   ruc: string;
   name: string;
+  /** For example `ACTIVO`. SUNAT cuts it to 20 characters. */
   status: string;
+  /** Condition of the address, for example `HABIDO`. */
   condition: string | null;
+  /** Code of the district, with its leading zeros. */
   ubigeo: string | null;
   streetType: string | null;
   streetName: string | null;
   zoneCode: string | null;
   zoneType: string | null;
+  /** Not always a number: it may be `S/N`. */
   number: string | null;
   interior: string | null;
   lot: string | null;
@@ -61,7 +68,9 @@ const progressSchema = z
     rowsLoaded: progress.rows_loaded,
     rowsRejected: progress.rows_rejected,
   }));
+/** What a running sync is doing, in this order. */
 export type SyncStage = "downloading" | "verifying" | "loading" | "indexing";
+/** How far a running sync has got. */
 export interface SyncProgress {
   stage: SyncStage;
   /** Of the stage. Null when it cannot be measured. */
@@ -96,6 +105,7 @@ const syncSchema = z
   }));
 /** "unchanged" means that SUNAT had not published a new file. */
 export type SyncStatus = "running" | "succeeded" | "unchanged" | "failed";
+/** State of a sync of the registry. */
 export interface Sync {
   status: SyncStatus;
   startedAt: Date;
@@ -117,26 +127,25 @@ const keySchema = z.object({
   scope: z.enum(["read", "write"]),
 });
 const createdSchema = keySchema.extend({ secret: z.string().min(1) });
+/** `write` includes `read` and allows starting syncs. */
 export type Scope = "read" | "write";
+/** An active API key, without its secret. */
 export interface Key {
   id: string;
   name: string;
   scope: Scope;
 }
 export interface CreatedKey extends Key {
+  /** What clients send as API key. It cannot be retrieved again. */
   secret: string;
 }
 
-export class APIError extends Error {
-  constructor(public readonly status: number) {
-    super(`Unexpected API response (HTTP ${status})`);
-  }
-}
-export class NetworkError extends Error {}
-
 export interface ClientOptions {
+  /** Address of the deployment. Default: `http://127.0.0.1:8080`. */
   baseUrl?: string;
+  /** Limit of each attempt, in milliseconds. Default: 10000. */
   timeoutMs?: number;
+  /** Replaces the global `fetch`, for example to use a proxy. */
   fetch?: typeof fetch;
 }
 
@@ -187,10 +196,10 @@ const watchAttempts = 5;
 /** A failure of a stream that connecting again may fix. Never leaves this module. */
 class StreamError extends Error {
   constructor(
-    readonly failure: Error,
+    readonly failure: unknown,
     readonly wait: number,
   ) {
-    super(failure.message);
+    super("The stream failed");
   }
 }
 
@@ -210,30 +219,57 @@ function parseEvent(data: string): Sync {
   return result.data;
 }
 
+/**
+ * Client of a padron-ruc-sunat deployment.
+ *
+ * Every method fails with an APIError or one of its subclasses, or with a
+ * NetworkError. If its `signal` is aborted, it fails with the reason of the signal.
+ * Network failures and the statuses 429 and 5xx are tried up to 3 times, except when
+ * starting a sync or creating a key, which are never repeated.
+ */
 export class Client {
-  constructor(
-    private readonly apiKey: string,
-    private readonly options: ClientOptions = {},
-  ) {}
+  // Private at run time too, so that printing the client does not show the key.
+  readonly #apiKey: string;
+  readonly #base: string;
+  readonly #timeout: number;
+  readonly #fetch: typeof fetch | undefined;
+
+  constructor(apiKey: string, options: ClientOptions = {}) {
+    this.#apiKey = apiKey;
+    this.#base = (options.baseUrl ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
+    this.#timeout = options.timeoutMs ?? 10000;
+    this.#fetch = options.fetch;
+  }
+
+  /**
+   * Returns the taxpayer with a RUC of eleven digits. Fails with InvalidRUCError if
+   * it is malformed, and with NotFoundError if it is not in the registry.
+   */
   async lookup(ruc: string, signal?: AbortSignal): Promise<Taxpayer> {
-    if (!rucSchema.safeParse(ruc).success) throw new TypeError("Invalid RUC");
-    const data = await this.request("GET", "/v1/ruc/" + ruc, 200, signal);
+    if (!rucSchema.safeParse(ruc).success) throw new InvalidRUCError();
+    const data = await this.#request("GET", "/v1/ruc/" + ruc, 200, signal);
     const result = taxpayerSchema.safeParse(data);
     if (!result.success || result.data.ruc !== ruc) throw new APIError(200);
     return result.data;
   }
-  /** Starts a sync in the background. Fails with status 409 if one is running. */
+
+  /**
+   * Starts a sync in the background. Needs the `write` scope. Fails with the code
+   * `sync_running` if there is one already.
+   */
   async startSync(signal?: AbortSignal): Promise<Sync> {
-    return this.sync("POST", "/v1/syncs", 202, signal);
+    return this.#sync("POST", "/v1/syncs", 202, signal);
   }
-  /** Returns the running or most recent sync. Fails with status 404 if there is none. */
+
+  /** Returns the running or most recent sync. Fails with NotFoundError if there is none. */
   async latestSync(signal?: AbortSignal): Promise<Sync> {
-    return this.sync("GET", "/v1/syncs/latest", 200, signal);
+    return this.#sync("GET", "/v1/syncs/latest", 200, signal);
   }
+
   /**
    * Yields the state of the running sync about once per second, and ends after its
    * final state. If no sync is running it yields only the most recent one, and it
-   * fails with status 404 if there is none.
+   * fails with NotFoundError if there is none.
    *
    * It reconnects when the connection is cut, and gives up after 5 failures in a row.
    * The timeout applies to the wait for each state, not to the whole call.
@@ -244,9 +280,9 @@ export class Client {
     /* oxlint-disable no-await-in-loop */
     for (;;) {
       let wait = 0;
-      let failure: Error;
+      let failure: unknown;
       try {
-        for await (const sync of this.events(signal)) {
+        for await (const sync of this.#events(signal)) {
           failures = 0;
           yield sync;
           if (sync.status !== "running") return;
@@ -262,8 +298,10 @@ export class Client {
     }
     /* oxlint-enable no-await-in-loop */
   }
+
+  /** Creates a key and returns its secret, only this once. Needs the owner key. */
   async createKey(name: string, scope: Scope, signal?: AbortSignal): Promise<CreatedKey> {
-    const data = await this.request(
+    const data = await this.#request(
       "POST",
       "/v1/keys",
       201,
@@ -274,45 +312,45 @@ export class Client {
     if (!result.success) throw new APIError(201);
     return result.data;
   }
+
+  /** Returns the active keys, without their secrets. Needs the owner key. */
   async listKeys(signal?: AbortSignal): Promise<Key[]> {
-    const data = await this.request("GET", "/v1/keys", 200, signal);
+    const data = await this.#request("GET", "/v1/keys", 200, signal);
     const result = z.array(keySchema).safeParse(data);
     if (!result.success) throw new APIError(200);
     return result.data;
   }
+
+  /** Revokes a key. It does not fail if the key no longer exists. Needs the owner key. */
   async revokeKey(id: string, signal?: AbortSignal): Promise<void> {
     if (!idSchema.safeParse(id).success) throw new TypeError("Invalid key ID");
-    await this.request("DELETE", "/v1/keys/" + id, 204, signal);
+    await this.#request("DELETE", "/v1/keys/" + id, 204, signal);
   }
-  private async sync(
-    method: string,
-    path: string,
-    status: number,
-    signal?: AbortSignal,
-  ): Promise<Sync> {
-    const result = syncSchema.safeParse(await this.request(method, path, status, signal));
+
+  async #sync(method: string, path: string, status: number, signal?: AbortSignal): Promise<Sync> {
+    const result = syncSchema.safeParse(await this.#request(method, path, status, signal));
     if (!result.success) throw new APIError(status);
     return result.data;
   }
+
   /** Reads one stream. Throws a StreamError if connecting again may help. */
-  private async *events(signal?: AbortSignal): AsyncGenerator<Sync, void> {
+  async *#events(signal?: AbortSignal): AsyncGenerator<Sync, void> {
     signal?.throwIfAborted();
-    const timeout = this.options.timeoutMs ?? 10000;
-    const send = this.options.fetch ?? globalThis.fetch;
+    const timeout = this.#timeout;
+    const send = this.#fetch ?? globalThis.fetch;
     const idle = new AbortController();
     const abort = () => idle.abort(new Error("Timed out"));
     let timer = setTimeout(abort, timeout);
     try {
-      const res = await send(this.base() + "/v1/syncs/latest/events", {
+      const res = await send(this.#base + "/v1/syncs/latest/events", {
         redirect: "manual",
-        headers: { Authorization: "Bearer " + this.apiKey, Accept: "text/event-stream" },
+        headers: { Authorization: "Bearer " + this.#apiKey, Accept: "text/event-stream" },
         signal: signal ? AbortSignal.any([signal, idle.signal]) : idle.signal,
       }).catch(networkFailure);
       if (res.status !== 200 || !res.body) {
-        await res.body?.cancel();
-        const failure = new APIError(res.status);
+        const failure = await responseError(res);
         const wait = retryAfter(res);
-        if (wait > timeout || (res.status !== 429 && res.status < 500)) throw failure;
+        if (wait > timeout || !isTemporary(failure)) throw failure;
         throw new StreamError(failure, wait);
       }
       const lines = readLines(res.body);
@@ -334,19 +372,16 @@ export class Client {
       clearTimeout(timer);
     }
   }
-  private base(): string {
-    return (this.options.baseUrl ?? "http://127.0.0.1:8080").replace(/\/+$/, "");
-  }
-  private async request(
+
+  async #request(
     method: string,
     path: string,
     status: number,
     signal?: AbortSignal,
     body?: string,
   ): Promise<unknown> {
-    const base = this.base();
-    const timeout = this.options.timeoutMs ?? 10000;
-    const send = this.options.fetch ?? globalThis.fetch;
+    const timeout = this.#timeout;
+    const send = this.#fetch ?? globalThis.fetch;
     // Retry only after the previous request and its backoff have finished.
     /* oxlint-disable no-await-in-loop */
     for (let attempt = 0; ; attempt++) {
@@ -354,11 +389,11 @@ export class Client {
       const deadline = AbortSignal.timeout(timeout);
       let wait = 0;
       try {
-        const res = await send(base + path, {
+        const res = await send(this.#base + path, {
           method,
           redirect: "manual",
           headers: {
-            Authorization: "Bearer " + this.apiKey,
+            Authorization: "Bearer " + this.#apiKey,
             ...(body ? { "Content-Type": "application/json" } : {}),
           },
           body: body ?? null,
@@ -374,18 +409,14 @@ export class Client {
           }
         }
         wait = retryAfter(res);
-        await res.body?.cancel();
-        throw new APIError(res.status);
+        throw await responseError(res);
       } catch (error) {
         signal?.throwIfAborted();
         const failure =
-          error instanceof APIError ? error : new NetworkError("Request failed", { cause: error });
-        if (
-          method === "POST" ||
-          attempt === 2 ||
-          wait > timeout ||
-          (failure instanceof APIError && failure.status !== 429 && failure.status < 500)
-        )
+          error instanceof APIError || error instanceof InvalidRUCError
+            ? error
+            : new NetworkError("Request failed", { cause: error });
+        if (method === "POST" || attempt === 2 || wait > timeout || !isTemporary(failure))
           throw failure;
       }
       await sleep(Math.max(wait, 100 * 2 ** attempt + Math.random() * 100), signal);
