@@ -55,3 +55,27 @@ func TestLoad(t *testing.T) {
 		})
 	}
 }
+
+func TestSyncWorkers(t *testing.T) {
+	for _, tt := range []struct {
+		raw     string
+		want    int
+		wantErr bool
+	}{
+		{raw: "", want: 4},
+		{raw: "8", want: 8},
+		{raw: "0", wantErr: true},
+		{raw: "65", wantErr: true},
+		{raw: "many", wantErr: true},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			cfg, err := Load(func(key string) string { return map[string]string{"SYNC_WORKERS": tt.raw}[key] })
+			if (err != nil) != tt.wantErr {
+				t.Fatalf("Load() error = %v, wantErr %v", err, tt.wantErr)
+			}
+			if cfg.SyncWorkers != tt.want {
+				t.Errorf("SyncWorkers = %d, want %d", cfg.SyncWorkers, tt.want)
+			}
+		})
+	}
+}

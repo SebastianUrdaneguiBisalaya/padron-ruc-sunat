@@ -5,10 +5,13 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"fmt"
 	"io"
 	"os"
 	"path/filepath"
+	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/iotest"
 
@@ -143,7 +146,7 @@ func TestParseReportsInvalidRowsAndContinues(t *testing.T) {
 		strings.Repeat("X", 3*maxLineBytes) + "\n" + strings.TrimSuffix(rowB, "\n")
 
 	var rucs []string
-	report, err := Parse(t.Context(), strings.NewReader(encode(t, text)), collect(&rucs))
+	report, err := Parse(t.Context(), strings.NewReader(encode(t, text)), 1, collect(&rucs))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
@@ -163,12 +166,108 @@ func TestParseReportsInvalidRowsAndContinues(t *testing.T) {
 
 func TestParseBoundsReportedErrors(t *testing.T) {
 	text := headerLine + strings.Repeat("bad\n", maxRowErrors+5)
-	report, err := Parse(t.Context(), strings.NewReader(encode(t, text)), collect(new([]string)))
+	report, err := Parse(t.Context(), strings.NewReader(encode(t, text)), 1, collect(new([]string)))
 	if err != nil {
 		t.Fatalf("Parse() error = %v", err)
 	}
 	if report.Invalid != maxRowErrors+5 || len(report.Errors) != maxRowErrors {
 		t.Errorf("Invalid = %d, Errors = %d", report.Invalid, len(report.Errors))
+	}
+}
+
+// manyRows returns valid rows with consecutive RUCs, with a bad row before every
+// 100th one.
+func manyRows(t *testing.T, valid int) string {
+	t.Helper()
+	var text strings.Builder
+	text.WriteString(headerLine)
+	for i := range valid {
+		if i%100 == 0 {
+			text.WriteString("bad\n")
+		}
+		fmt.Fprintf(&text, "%011d|EMPRESA %d|ACTIVO|-|-|-|-|-|-|-|-|-|-|-|-|\n", i, i)
+	}
+	return encode(t, text.String())
+}
+
+func TestParseWithWorkers(t *testing.T) {
+	const valid = 25*batchRows + 7
+	text := manyRows(t, valid)
+	for _, workers := range []int{1, 2, 8} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			seen := make([]int, valid)
+			report, err := Parse(t.Context(), strings.NewReader(text), workers, func(p Taxpayer) error {
+				i, err := strconv.Atoi(p.RUC)
+				if err != nil {
+					return err
+				}
+				if p.Name != fmt.Sprintf("EMPRESA %d", i) {
+					t.Errorf("RUC %s has the name %q", p.RUC, p.Name)
+				}
+				seen[i]++ // no lock: the race detector checks that calls do not overlap
+				return nil
+			})
+			if err != nil {
+				t.Fatalf("Parse() error = %v", err)
+			}
+			for i, times := range seen {
+				if times != 1 {
+					t.Fatalf("row %d was seen %d times", i, times)
+				}
+			}
+			bad := (valid + 99) / 100
+			if report.Rows != valid+bad || report.Invalid != bad {
+				t.Errorf("rows = %d, invalid = %d", report.Rows, report.Invalid)
+			}
+			if len(report.Errors) != maxRowErrors {
+				t.Fatalf("errors = %d, want %d", len(report.Errors), maxRowErrors)
+			}
+			for i, e := range report.Errors {
+				if want := 2 + i*101; e.Line != want {
+					t.Fatalf("error %d is at line %d, want %d", i, e.Line, want)
+				}
+			}
+		})
+	}
+}
+
+type readerFunc func([]byte) (int, error)
+
+func (f readerFunc) Read(p []byte) (int, error) { return f(p) }
+
+func TestParseStopsEveryGoroutine(t *testing.T) {
+	text := manyRows(t, 50*batchRows)
+	errStop := errors.New("stop")
+	for name, stop := range map[string]func(cancel func()) error{
+		"yield fails": func(func()) error { return errStop },
+		"cancelled":   func(cancel func()) error { cancel(); return nil },
+	} {
+		t.Run(name, func(t *testing.T) {
+			ctx, cancel := context.WithCancel(t.Context())
+			defer cancel()
+			var closed atomic.Bool
+			source := strings.NewReader(text)
+			r := readerFunc(func(p []byte) (int, error) {
+				if closed.Load() {
+					t.Error("read after Parse returned")
+				}
+				return source.Read(p)
+			})
+			calls := 0
+			_, err := Parse(ctx, r, 4, func(Taxpayer) error {
+				if calls++; calls == 10 {
+					return stop(cancel)
+				}
+				return nil
+			})
+			closed.Store(true)
+			if !errors.Is(err, errStop) && !errors.Is(err, context.Canceled) {
+				t.Errorf("Parse() error = %v", err)
+			}
+			if calls != 10 {
+				t.Errorf("yield was called %d times", calls)
+			}
+		})
 	}
 }
 
@@ -180,7 +279,7 @@ func TestParseRejectsUnexpectedHeader(t *testing.T) {
 		"not a padrón":    "<html>\n",
 	} {
 		t.Run(name, func(t *testing.T) {
-			_, err := Parse(t.Context(), strings.NewReader(encode(t, text)), collect(new([]string)))
+			_, err := Parse(t.Context(), strings.NewReader(encode(t, text)), 1, collect(new([]string)))
 			if !errors.Is(err, ErrHeader) {
 				t.Errorf("Parse() error = %v, want ErrHeader", err)
 			}
@@ -194,7 +293,7 @@ func TestParseStops(t *testing.T) {
 
 	t.Run("when yield fails", func(t *testing.T) {
 		calls := 0
-		_, err := Parse(t.Context(), strings.NewReader(text), func(Taxpayer) error {
+		_, err := Parse(t.Context(), strings.NewReader(text), 1, func(Taxpayer) error {
 			calls++
 			return errStop
 		})
@@ -205,17 +304,19 @@ func TestParseStops(t *testing.T) {
 	t.Run("when cancelled half way", func(t *testing.T) {
 		ctx, cancel := context.WithCancel(t.Context())
 		defer cancel()
-		report, err := Parse(ctx, strings.NewReader(text), func(Taxpayer) error {
+		calls := 0
+		_, err := Parse(ctx, strings.NewReader(text), 1, func(Taxpayer) error {
+			calls++
 			cancel()
 			return nil
 		})
-		if !errors.Is(err, context.Canceled) || report.Rows != 1 {
-			t.Errorf("error = %v after %d rows", err, report.Rows)
+		if !errors.Is(err, context.Canceled) || calls != 1 {
+			t.Errorf("error = %v after %d calls", err, calls)
 		}
 	})
 	t.Run("when reading fails", func(t *testing.T) {
 		broken := io.MultiReader(strings.NewReader(text), iotest.ErrReader(errStop))
-		if _, err := Parse(t.Context(), broken, collect(new([]string))); !errors.Is(err, errStop) {
+		if _, err := Parse(t.Context(), broken, 1, collect(new([]string))); !errors.Is(err, errStop) {
 			t.Errorf("error = %v, want %v", err, errStop)
 		}
 	})
@@ -260,7 +361,7 @@ func TestParseZip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var rucs []string
-			_, err := ParseZip(t.Context(), writeZip(t, tt.files), collect(&rucs))
+			_, err := ParseZip(t.Context(), writeZip(t, tt.files), 2, collect(&rucs))
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("ParseZip() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -274,7 +375,7 @@ func TestParseZip(t *testing.T) {
 		if err := os.Truncate(path, 100); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ParseZip(t.Context(), path, collect(new([]string))); err == nil {
+		if _, err := ParseZip(t.Context(), path, 2, collect(new([]string))); err == nil {
 			t.Error("ParseZip() accepted a truncated zip")
 		}
 	})

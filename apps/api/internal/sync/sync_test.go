@@ -1,0 +1,360 @@
+package sync
+
+import (
+	"archive/zip"
+	"bytes"
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
+)
+
+// The header is Windows-1252, like the rest of the file.
+const headerLine = "RUC|NOMBRE O RAZ\xd3N SOCIAL|ESTADO DEL CONTRIBUYENTE|CONDICI\xd3N DE DOMICILIO|UBIGEO|" +
+	"TIPO DE V\xcdA|NOMBRE DE V\xcdA|C\xd3DIGO DE ZONA|TIPO DE ZONA|N\xdaMERO|INTERIOR|LOTE|DEPARTAMENTO|MANZANA|KIL\xd3METRO|\n"
+
+func ruc(i int) string { return fmt.Sprintf("%011d", i) }
+
+// padronZip has the given number of valid rows, all called name, and a bad one.
+func padronZip(t *testing.T, name string, valid int) []byte {
+	t.Helper()
+	var buf bytes.Buffer
+	archive := zip.NewWriter(&buf)
+	entry, err := archive.Create("padron_reducido_ruc.txt")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var text strings.Builder
+	text.WriteString(headerLine + "bad\n")
+	for i := range valid {
+		fmt.Fprintf(&text, "%s|%s|ACTIVO|-|-|-|-|-|-|-|-|-|-|-|-|\n", ruc(i), name)
+	}
+	if _, err := entry.Write([]byte(text.String())); err != nil {
+		t.Fatal(err)
+	}
+	if err := archive.Close(); err != nil {
+		t.Fatal(err)
+	}
+	return buf.Bytes()
+}
+
+// downloaderFunc returns the content to write as the zip.
+type downloaderFunc func(ctx context.Context, known download.Version) ([]byte, download.Version, error)
+
+func (f downloaderFunc) Download(ctx context.Context, path string, known download.Version) (download.Version, error) {
+	content, version, err := f(ctx, known)
+	if err != nil {
+		return download.Version{}, err
+	}
+	return version, os.WriteFile(path, content, 0o600)
+}
+
+func publish(content []byte, version download.Version) downloaderFunc {
+	return func(_ context.Context, known download.Version) ([]byte, download.Version, error) {
+		if known == version {
+			return nil, download.Version{}, download.ErrUnchanged
+		}
+		return content, version, nil
+	}
+}
+
+func openStore(t *testing.T, path string) *storage.Store {
+	t.Helper()
+	store, err := storage.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = store.Close() })
+	return store
+}
+
+func newJob(t *testing.T, store Store, path string) *Job {
+	t.Helper()
+	job, err := New(store, nil, path, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job.minRows = 1
+	return job
+}
+
+func checkName(t *testing.T, store *storage.Store, want string) {
+	t.Helper()
+	got, err := store.Lookup(t.Context(), ruc(0))
+	if err != nil || got.Name != want {
+		t.Errorf("live data = %q, %v, want %q", got.Name, err, want)
+	}
+}
+
+func checkState(t *testing.T, job *Job, status Status, loaded, rejected int) State {
+	t.Helper()
+	state, ok := job.Last()
+	if !ok || state.Status != status || state.RowsLoaded != loaded || state.RowsRejected != rejected {
+		t.Fatalf("state = %+v, want %s with %d loaded and %d rejected", state, status, loaded, rejected)
+	}
+	if (state.Error != "") != (status == StatusFailed) {
+		t.Errorf("error = %q with status %s", state.Error, status)
+	}
+	if state.StartedAt.IsZero() || (state.FinishedAt == nil) != (status == StatusRunning) {
+		t.Errorf("times = %v, %v with status %s", state.StartedAt, state.FinishedAt, status)
+	}
+	return state
+}
+
+func checkNoDownloads(t *testing.T, job *Job) {
+	t.Helper()
+	for _, path := range []string{job.zipPath, job.zipPath + ".part"} {
+		if _, err := os.Stat(path); !errors.Is(err, os.ErrNotExist) {
+			t.Errorf("%s was left: %v", path, err)
+		}
+	}
+}
+
+var v1, v2 = download.Version{ETag: `"v1"`}, download.Version{ETag: `"v2"`}
+
+func TestRun(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	if _, ok := job.Last(); ok {
+		t.Error("a new job has a last sync")
+	}
+
+	first := publish(padronZip(t, "FIRST", 5000), v1)
+	job.downloader = first
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkState(t, job, StatusSucceeded, 5000, 1)
+	checkName(t, store, "FIRST")
+	checkNoDownloads(t, job)
+
+	// The state survives a restart, so the same file is not loaded again.
+	job = newJob(t, store, path)
+	checkState(t, job, StatusSucceeded, 5000, 1)
+	job.downloader = first
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkState(t, job, StatusUnchanged, 0, 0)
+	checkName(t, store, "FIRST")
+
+	job.downloader = publish(padronZip(t, "SECOND", 10), v2)
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkState(t, job, StatusSucceeded, 10, 1)
+	checkName(t, store, "SECOND")
+}
+
+func TestRunFailureKeepsLiveData(t *testing.T) {
+	good := padronZip(t, "NEW", 5000)
+	errNetwork := errors.New("network down")
+	tests := []struct {
+		name         string
+		minRows      int
+		download     downloaderFunc
+		want         error
+		wantRejected int
+	}{
+		{name: "download", minRows: 1, want: errNetwork, download: func(context.Context, download.Version) ([]byte, download.Version, error) {
+			return nil, download.Version{}, errNetwork
+		}},
+		{name: "too few rows", minRows: 5001, want: ErrTooFewRows, download: publish(good, v2), wantRejected: 1},
+		{name: "truncated file", minRows: 1, want: zip.ErrFormat, download: publish(good[:len(good)/2], v2)},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "padron.db")
+			store := openStore(t, path)
+			job := newJob(t, store, path)
+			job.downloader = publish(padronZip(t, "OLD", 3), v1)
+			if err := job.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+
+			job.minRows = tt.minRows
+			job.downloader = tt.download
+			if err := job.Run(t.Context()); !errors.Is(err, tt.want) {
+				t.Fatalf("Run() error = %v, want %v", err, tt.want)
+			}
+			checkState(t, job, StatusFailed, 0, tt.wantRejected)
+			checkName(t, store, "OLD")
+			checkNoDownloads(t, job)
+			if job.saved.Version != v1 {
+				t.Errorf("version = %+v, want that of the live data", job.saved.Version)
+			}
+
+			// The failed file was not remembered: the next sync tries it again.
+			job.minRows = 1
+			job.downloader = publish(good, v2)
+			if err := job.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			checkName(t, store, "NEW")
+		})
+	}
+}
+
+// slowStore calls onRow after storing each row.
+type slowStore struct {
+	*storage.Store
+	onRow func(n int)
+}
+
+func (s slowStore) Load(ctx context.Context, source func(func(padron.Taxpayer) error) error) error {
+	n := 0
+	return s.Store.Load(ctx, func(yield func(padron.Taxpayer) error) error {
+		return source(func(p padron.Taxpayer) error {
+			err := yield(p)
+			n++
+			s.onRow(n)
+			return err
+		})
+	})
+}
+
+func TestRunCancelledHalfWay(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	job.downloader = publish(padronZip(t, "OLD", 3), v1)
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	job.store = slowStore{store, func(n int) {
+		if n == 15000 {
+			cancel()
+		}
+	}}
+	job.downloader = publish(padronZip(t, "NEW", 30000), v2)
+	if err := job.Run(ctx); !errors.Is(err, context.Canceled) {
+		t.Fatalf("Run() error = %v, want %v", err, context.Canceled)
+	}
+	checkState(t, job, StatusFailed, 0, 1)
+	checkName(t, store, "OLD")
+	checkNoDownloads(t, job)
+}
+
+func TestRunRejectsOverlap(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	started, release := make(chan struct{}), make(chan struct{})
+	content := padronZip(t, "FIRST", 5000)
+	job.downloader = downloaderFunc(func(context.Context, download.Version) ([]byte, download.Version, error) {
+		close(started) // panics if a second sync gets here
+		<-release
+		return content, v1, nil
+	})
+
+	first := make(chan error, 1)
+	go func() { first <- job.Run(t.Context()) }()
+	<-started
+	checkState(t, job, StatusRunning, 0, 0)
+	for range 10 {
+		if err := job.Run(t.Context()); !errors.Is(err, ErrRunning) {
+			t.Errorf("Run() error = %v, want %v", err, ErrRunning)
+		}
+	}
+	checkState(t, job, StatusRunning, 0, 0)
+	close(release)
+	if err := <-first; err != nil {
+		t.Fatal(err)
+	}
+	checkState(t, job, StatusSucceeded, 5000, 1)
+}
+
+func TestRunLoadsEveryRowOnce(t *testing.T) {
+	const valid = 15000 // more than one transaction of the storage
+	content := padronZip(t, "ROW", valid)
+	for _, workers := range []int{1, 3, 16} {
+		t.Run(fmt.Sprint(workers), func(t *testing.T) {
+			path := filepath.Join(t.TempDir(), "padron.db")
+			store := openStore(t, path)
+			job := newJob(t, store, path)
+			job.workers = workers
+			job.downloader = publish(content, v1)
+			if err := job.Run(t.Context()); err != nil {
+				t.Fatal(err)
+			}
+			checkState(t, job, StatusSucceeded, valid, 1)
+
+			// With as many rows as RUCs in the range, and no two alike, none is
+			// lost or duplicated.
+			db, err := sql.Open("sqlite", "file:"+path+"?mode=ro")
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer db.Close()
+			var rows, distinct int
+			var first, last string
+			if err := db.QueryRowContext(t.Context(), "SELECT count(*), count(DISTINCT ruc), min(ruc), max(ruc) FROM taxpayers").
+				Scan(&rows, &distinct, &first, &last); err != nil {
+				t.Fatal(err)
+			}
+			if rows != valid || distinct != valid || first != ruc(0) || last != ruc(valid-1) {
+				t.Errorf("stored %d rows, %d distinct, from %s to %s", rows, distinct, first, last)
+			}
+		})
+	}
+}
+
+func TestRunLoadsUnchangedFileWithoutData(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	if err := writeState(path+".sync.json", savedState{Version: v1}); err != nil {
+		t.Fatal(err)
+	}
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	job.downloader = publish(padronZip(t, "ONLY", 3), v1)
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	checkName(t, store, "ONLY")
+}
+
+func TestNewAfterInterruptedSync(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	job.save(State{Status: StatusRunning, StartedAt: time.Now()}, v1)
+	for _, leftover := range []string{job.zipPath, job.zipPath + ".part"} {
+		if err := os.WriteFile(leftover, []byte("partial"), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	job = newJob(t, store, path)
+	state := checkState(t, job, StatusFailed, 0, 0)
+	if state.Error != errInterrupted.Error() {
+		t.Errorf("error = %q", state.Error)
+	}
+	if job.saved.Version != v1 {
+		t.Errorf("version = %+v, want %+v", job.saved.Version, v1)
+	}
+	checkNoDownloads(t, job)
+}
+
+func TestNewIgnoresCorruptState(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	if err := os.WriteFile(path+".sync.json", []byte(`{"last":`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	job := newJob(t, openStore(t, path), path)
+	if state, ok := job.Last(); ok {
+		t.Errorf("state = %+v", state)
+	}
+}

@@ -10,7 +10,9 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"slices"
 	"strings"
+	"sync"
 )
 
 const (
@@ -19,6 +21,9 @@ const (
 	maxLineBytes = 64 * 1024
 	// maxRowErrors bounds the memory of a report on a badly broken file.
 	maxRowErrors = 100
+	// batchRows is how many rows go through a channel at a time: enough for the
+	// parsing to outweigh the cost of passing them on.
+	batchRows = 1000
 )
 
 // header is the first line of the file. A different one means that the columns
@@ -64,8 +69,21 @@ func (r *Report) reject(line int, err error) {
 	}
 }
 
+// merge adds the report of a batch. Batches arrive in any order, and the first
+// errors of the file are the ones to keep.
+func (r *Report) merge(batch Report) {
+	r.Rows += batch.Rows
+	r.Invalid += batch.Invalid
+	if len(batch.Errors) == 0 {
+		return
+	}
+	r.Errors = append(r.Errors, batch.Errors...)
+	slices.SortFunc(r.Errors, func(a, b RowError) int { return a.Line - b.Line })
+	r.Errors = r.Errors[:min(len(r.Errors), maxRowErrors)]
+}
+
 // ParseZip streams the text file inside the zip at path. See Parse.
-func ParseZip(ctx context.Context, path string, yield func(Taxpayer) error) (Report, error) {
+func ParseZip(ctx context.Context, path string, workers int, yield func(Taxpayer) error) (Report, error) {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return Report{}, fmt.Errorf("open padrón zip: %w", err)
@@ -82,7 +100,7 @@ func ParseZip(ctx context.Context, path string, yield func(Taxpayer) error) (Rep
 	}
 	defer text.Close()
 
-	return Parse(ctx, text, yield)
+	return Parse(ctx, text, workers, yield)
 }
 
 func textFile(files []*zip.File) (*zip.File, error) {
@@ -102,47 +120,153 @@ func textFile(files []*zip.File) (*zip.File, error) {
 	return found, nil
 }
 
-// Parse reads the text file from r and calls yield with each valid row, in
-// order. Invalid rows are counted in the report and skipped. Parse stops when
-// reading fails, ctx is cancelled or yield returns an error; the report then
-// covers the rows read so far.
-func Parse(ctx context.Context, r io.Reader, yield func(Taxpayer) error) (Report, error) {
+// Parse reads the text file from r, parses it with the given number of workers,
+// at least one, and calls yield with each valid row. Calls to yield never overlap
+// and come from the goroutine of the caller, but with several workers the rows
+// are not in the order of the file.
+//
+// Invalid rows are counted in the report and skipped. Parse stops when reading
+// fails, ctx is cancelled or yield returns an error; the report is then partial.
+// Every goroutine has finished when it returns, so r can be closed.
+func Parse(ctx context.Context, r io.Reader, workers int, yield func(Taxpayer) error) (Report, error) {
 	var report Report
 	lines := bufio.NewReaderSize(r, maxLineBytes)
+	if err := readHeader(lines); err != nil {
+		return report, err
+	}
 
+	pipeline, cancel := context.WithCancel(ctx)
+	var running sync.WaitGroup
+	defer running.Wait()
+	defer cancel()
+
+	// The channels are bounded, so a slow yield holds back the reader and memory
+	// does not grow with the file.
+	batches := make(chan batch, workers)
+	results := make(chan result, workers)
+
+	var readErr error // read only once results is closed
+	running.Go(func() {
+		defer close(batches)
+		readErr = readBatches(pipeline, lines, batches)
+	})
+	running.Go(func() {
+		defer close(results)
+		var parsers sync.WaitGroup
+		for range workers {
+			parsers.Go(func() { parseBatches(pipeline, batches, results) })
+		}
+		parsers.Wait()
+	})
+
+	for res := range results {
+		report.merge(res.report)
+		for _, taxpayer := range res.taxpayers {
+			if err := ctx.Err(); err != nil {
+				return report, fmt.Errorf("parse padrón: %w", err)
+			}
+			if err := yield(taxpayer); err != nil {
+				return report, fmt.Errorf("handle taxpayer %s: %w", taxpayer.RUC, err)
+			}
+		}
+	}
+	if err := ctx.Err(); err != nil {
+		return report, fmt.Errorf("parse padrón: %w", err)
+	}
+	return report, readErr
+}
+
+// batch is a group of consecutive lines, copied out of the read buffer.
+type batch struct {
+	firstLine int
+	text      []byte
+	lines     []lineEnd
+}
+
+// lineEnd is where a line ends in the text of its batch.
+type lineEnd struct {
+	end     int
+	tooLong bool
+}
+
+// result is a parsed batch.
+type result struct {
+	taxpayers []Taxpayer
+	report    Report
+}
+
+func readHeader(lines *bufio.Reader) error {
 	first, err := readLine(lines)
 	if err != nil && !errors.Is(err, io.EOF) && !errors.Is(err, errLineTooLong) {
-		return report, fmt.Errorf("read padrón header: %w", err)
+		return fmt.Errorf("read padrón header: %w", err)
 	}
 	if fields, splitErr := splitRow(first); err != nil || splitErr != nil || fields != header {
-		return report, ErrHeader
+		return ErrHeader
 	}
+	return nil
+}
 
-	for number := 2; ; number++ {
-		if err := ctx.Err(); err != nil {
-			return report, fmt.Errorf("parse padrón: %w", err)
+func readBatches(ctx context.Context, lines *bufio.Reader, batches chan<- batch) error {
+	number := 2 // the header is line 1
+	for {
+		current := batch{firstLine: number, lines: make([]lineEnd, 0, batchRows)}
+		var err error
+		for len(current.lines) < batchRows {
+			var line []byte
+			line, err = readLine(lines)
+			tooLong := errors.Is(err, errLineTooLong)
+			if err != nil && !tooLong {
+				break
+			}
+			err = nil
+			current.text = append(current.text, line...)
+			current.lines = append(current.lines, lineEnd{end: len(current.text), tooLong: tooLong})
+			number++
 		}
-		line, err := readLine(lines)
+		if len(current.lines) > 0 {
+			select {
+			case batches <- current:
+			case <-ctx.Done():
+				return ctx.Err()
+			}
+		}
 		if errors.Is(err, io.EOF) {
-			return report, nil
+			return nil
 		}
-		if err != nil && !errors.Is(err, errLineTooLong) {
-			return report, fmt.Errorf("read padrón line %d: %w", number, err)
-		}
-		report.Rows++
 		if err != nil {
-			report.reject(number, err)
-			continue
-		}
-		taxpayer, err := ParseRow(line)
-		if err != nil {
-			report.reject(number, err)
-			continue
-		}
-		if err := yield(taxpayer); err != nil {
-			return report, fmt.Errorf("handle padrón line %d: %w", number, err)
+			return fmt.Errorf("read padrón line %d: %w", number, err)
 		}
 	}
+}
+
+func parseBatches(ctx context.Context, batches <-chan batch, results chan<- result) {
+	for b := range batches {
+		select {
+		case results <- b.parse():
+		case <-ctx.Done():
+			return
+		}
+	}
+}
+
+func (b batch) parse() result {
+	res := result{taxpayers: make([]Taxpayer, 0, len(b.lines)), report: Report{Rows: len(b.lines)}}
+	start := 0
+	for i, line := range b.lines {
+		text := b.text[start:line.end]
+		start = line.end
+		if line.tooLong {
+			res.report.reject(b.firstLine+i, errLineTooLong)
+			continue
+		}
+		taxpayer, err := ParseRow(text)
+		if err != nil {
+			res.report.reject(b.firstLine+i, err)
+			continue
+		}
+		res.taxpayers = append(res.taxpayers, taxpayer)
+	}
+	return res
 }
 
 // readLine returns the next line without its line ending. The slice is valid
