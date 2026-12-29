@@ -1,0 +1,14 @@
+# Allow-list: only what the images need enters the build context.
+*
+!go.mod
+!go.sum
+!package.json
+!bun.lock
+!bunfig.toml
+!tsconfig.base.json
+!apps
+!sdks/typescript
+**/node_modules
+**/dist
+**/.env*
+**/*.db

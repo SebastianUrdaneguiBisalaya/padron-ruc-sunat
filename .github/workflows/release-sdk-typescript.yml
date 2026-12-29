@@ -1,0 +1,41 @@
+name: Release TypeScript SDK
+
+# Publishes to npm through trusted publishing (OIDC): no access token.
+on:
+  push:
+    tags: ["sdks/typescript/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: npm
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: 24
+          registry-url: https://registry.npmjs.org
+          package-manager-cache: false
+      - name: Check that the tag matches package.json
+        working-directory: sdks/typescript
+        run: test "${GITHUB_REF_NAME##*/v}" = "$(jq -r .version package.json)"
+      - run: bun install --frozen-lockfile --ignore-scripts
+      - run: bun run --filter padron-ruc-sunat typecheck
+      - run: bun run --filter padron-ruc-sunat test
+      - run: bun run --filter padron-ruc-sunat build
+      # bun packs the tarball because npm does not resolve "catalog:" versions.
+      - run: bun pm pack --destination "$RUNNER_TEMP"
+        working-directory: sdks/typescript
+      - run: npm publish "$RUNNER_TEMP"/padron-ruc-sunat-*.tgz

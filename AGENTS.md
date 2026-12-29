@@ -1,0 +1,174 @@
+# AGENTS.md
+
+Instructions for coding agents working in this repository.
+
+## Project
+
+`padron-ruc-sunat` is an open source, self-hosted microservice to look up Peruvian taxpayers by RUC.
+
+SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
+
+Current state: repository scaffold. The API only serves `GET /healthz`; the sync, the lookup endpoint, the MCP tools and the SDK clients are not implemented yet.
+
+## Hard rules
+
+- **GitHub work goes through the `github` skill** (`.claude/skills/github/SKILL.md`). Use it every time the user asks for an issue, a commit or a pull request. Do not improvise the format, and never merge.
+- **Everything in the repository is written in English**: code, comments, documentation, commits. The conversation with the user may be in Spanish.
+- **Pin exact versions** of third-party packages. Commit `bun.lock`, `uv.lock` and `go.sum`.
+- **Never commit** secrets, databases or padrón files.
+- **Do not add a dependency** the standard library covers reasonably well.
+- Run `make check` before saying that a change is finished.
+
+## Structure
+
+| Path | Content |
+| --- | --- |
+| `apps/api/cmd/api` | Go entry point: wiring only |
+| `apps/api/internal` | Go packages: configuration, HTTP, and later storage and sync |
+| `apps/mcp` | Optional MCP server (TypeScript, Bun) |
+| `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs |
+| `benchmarks` | Measured sync results (`.txt`), the source for the README tables |
+| `.github/workflows` | One release workflow per SDK; there is no CI, so run `make check` locally |
+
+- Go: the root `go.mod` is the backend. `sdks/go` is its own module, so SDK users do not inherit backend dependencies. `go.work` joins them for local development.
+- TypeScript: Bun workspaces with one hoisted `node_modules` at the root. Versions live **only** in `workspaces.catalog` of the root `package.json`; every package refers to them as `"catalog:"`.
+- Every `tsconfig*.json` extends the root `tsconfig.base.json` and only adds what is specific to its package.
+- Python: uv workspace with one `.venv` and one `uv.lock` at the root.
+
+Run `make` to list the commands.
+
+## The padrón file
+
+Source: `https://www2.sunat.gob.pe/padron_reducido_ruc.zip`, linked from <https://www.sunat.gob.pe/descargaPRR/mrc137_padron_reducido.html>.
+
+Measured on the file of 2026-12-28:
+
+- 397 MB zip with a single 1.59 GB `padron_reducido_ruc.txt`; 18,608,610 rows plus a header.
+- Generated around 02:40 Lima time. The server sends `ETag` and `Last-Modified`: use them to skip unchanged files.
+- Pipe-delimited with a trailing pipe (16 fields, the last one empty), LF line endings, no quoting: a `"` is a literal character.
+- Single-byte encoding, **not UTF-8**. Bytes `0x91`-`0x97` are present, so decode as Windows-1252, not ISO-8859-1.
+- No duplicate RUCs. Rows are **not** sorted by RUC.
+
+| # | Source column | Field | Rows with a value | Nullable |
+| --- | --- | --- | ---: | --- |
+| 1 | RUC | `ruc` | 100% | no |
+| 2 | NOMBRE O RAZÓN SOCIAL | `name` | 100% (one row is `-`) | no |
+| 3 | ESTADO DEL CONTRIBUYENTE | `status` | 100% | no |
+| 4 | CONDICIÓN DE DOMICILIO | `condition` | 99.5% | yes |
+| 5 | UBIGEO | `ubigeo` | 14.8% | yes |
+| 6 | TIPO DE VÍA | `street_type` | 10.8% | yes |
+| 7 | NOMBRE DE VÍA | `street_name` | 12.6% | yes |
+| 8 | CÓDIGO DE ZONA | `zone_code` | 7.9% | yes |
+| 9 | TIPO DE ZONA | `zone_type` | 9.3% | yes |
+| 10 | NÚMERO | `number` | 9.5% | yes |
+| 11 | INTERIOR | `interior` | 1.8% | yes |
+| 12 | LOTE | `lot` | 3.7% | yes |
+| 13 | DEPARTAMENTO | `apartment` | 1.1% | yes |
+| 14 | MANZANA | `block` | 3.6% | yes |
+| 15 | KILÓMETRO | `kilometer` | 0.1% | yes |
+
+Pitfalls:
+
+- A missing value is `-`, but also `--`, `---` or `----`. Treat any value made only of dashes as null, after trimming spaces.
+- `DEPARTAMENTO` is the apartment number, not the region. The region comes from `ubigeo`.
+- Every column is text. `number` holds values such as `S/N`, and `ubigeo` has leading zeros.
+- Status and condition are truncated to 20 characters by SUNAT (`BAJA PROV. POR OFICI`). Store them as they come; do not model them as a closed enum.
+- 5 rows have 17 fields because a value contains a pipe, in 3 of them the name. Splitting blindly shifts their columns.
+- 27 RUCs start with `00`, one is not numeric, and 4 numeric ones fail the check digit. A bad row must be counted and reported, and must not abort the sync.
+
+## Design decisions
+
+- **Storage.** `DATABASE_URL` selects a local SQLite file or a Turso Cloud database. Drivers: `modernc.org/sqlite` for local files and `github.com/tursodatabase/libsql-client-go` for Turso. Both avoid CGO, which keeps the image static.
+- **Full replacement.** Each sync loads the whole file next to the live data, in a new file or table. Only when the load has finished and passed its checks (plausible row count, no read errors) do lookups switch to it, and only then is the previous data deleted. A failed sync discards the new data and leaves the live data untouched. Disk space must allow for both copies.
+- **Concurrency.** SQLite allows one writer at a time, so parallel inserts do not make a local load faster. Use a bounded pipeline: one reader, `SYNC_WORKERS` parsers, one writer with large transactions. Bounded channels keep memory flat. Never run two syncs at once.
+- **Turso cost.** Turso bills rows written: one full load is about 18.6 million, above the 10 million per month of the free plan. Document it wherever Turso is mentioned, and check current pricing first.
+- **Schedule.** A cron expression in `SYNC_SCHEDULE`, evaluated in `SYNC_TIMEZONE`, running inside the API process.
+- **Authentication.** API keys, no user accounts. Clients send `Authorization: Bearer <key>`.
+  - **Bootstrap**: whoever deploys the service sets `API_ADMIN_KEY` (at least 32 characters). It is the owner key: the API refuses to start without it, it is never stored in the database, and it is rotated by changing the variable and restarting.
+  - **Scopes**: `read` (lookups and sync status), `write` (everything in `read`, plus starting a sync) and `admin` (everything, plus managing keys). Only `API_ADMIN_KEY` has `admin`; issued keys are `read` or `write`.
+  - **Endpoints**, all `admin`: `POST /v1/keys` creates a key from a name and a scope and returns the secret once; `GET /v1/keys` lists them without secrets; `DELETE /v1/keys/{id}` revokes one, effective on the next request.
+  - Generate keys with `crypto/rand` and store only their SHA-256 digest. Compare digests in constant time, and never log a key.
+  - Issued keys live in their own storage (a separate SQLite file, or a separate table in Turso), because the padrón data is replaced on every sync and the keys must survive it.
+  - A missing, unknown or revoked key gets 401; a valid key without the scope gets 403. `GET /healthz` is the only public route.
+- **On-demand sync.** `POST /v1/syncs` (`write` scope) starts the same job as the schedule, in the background, and answers 202. If a sync is already running it answers 409. `GET /v1/syncs/latest` (`read` scope) reports its state.
+- **MCP.** Optional, enabled with `COMPOSE_PROFILES=mcp`. It is a thin layer over the API through the TypeScript SDK and never opens the database. It forwards the API key sent by the MCP client and stores none.
+- **SDKs are written by hand**, because the API has very few endpoints. An OpenAPI document describes the contract; a change to the API updates it and the three SDKs in the same pull request.
+
+## Validation
+
+Validate at the boundaries (environment, HTTP input, API responses) and trust the types inside.
+
+| Language | Library |
+| --- | --- |
+| TypeScript | `zod` |
+| Go | `github.com/go-playground/validator/v10` |
+| Python | `pydantic` v2 |
+
+## Go backend
+
+- `cmd` only wires things together. Logic lives in `internal`, in packages named after what they provide (`storage`, `sync`), never `utils` or `common`.
+- Prefer the standard library: `net/http` with method patterns, `log/slog`, `database/sql`.
+- `context.Context` is the first parameter of anything that does I/O, and cancellation is honoured.
+- Wrap errors with `fmt.Errorf("load config: %w", err)`. Handle or return an error, never both. No `panic` outside `main`.
+- Define interfaces where they are consumed, and keep them small. No global mutable state.
+- Every goroutine has an owner that waits for it and a way to stop. Use bounded channels.
+- Set every server and client timeout. Stream large files; never read the padrón into memory.
+- Parameterised SQL only.
+- Table-driven tests, always run with `-race`.
+
+## SDKs
+
+All three:
+
+- Same operations, names and errors, following each language's conventions.
+- Configurable base URL, API key, timeout and HTTP client. Reasonable defaults.
+- Typed errors that separate "not found", "invalid RUC", 401, 403, other API errors and network failures.
+- Retry only idempotent requests, on network errors, 429 and 5xx, with backoff, jitter and `Retry-After`.
+- Ignore unknown response fields, so a newer API does not break an older SDK.
+- No logging, no global state, no environment variables read implicitly.
+- Semantic versioning. Few dependencies: users inherit them.
+
+TypeScript:
+
+- ESM only, built with `tsc`, using the platform `fetch`. It must run on Node.js, Bun and Deno.
+- No `any`, no non-null assertions, `import type` for types. Relative imports end in `.ts`.
+- Accept an `AbortSignal`. Do not expose zod schemas in the public API.
+- camelCase in the public API, even if the wire format is snake_case.
+
+Python:
+
+- Fully typed (`py.typed`, `mypy --strict`), supporting Python 3.10 and later.
+- `httpx` for HTTP, with a sync and an async client, both usable as context managers.
+- Runtime dependencies use compatible ranges, not exact pins, because users install the SDK next to other packages. `uv.lock` pins what we test.
+
+Go:
+
+- Package `padronruc`. `NewClient` takes functional options; methods take a context first.
+- Errors work with `errors.Is` and `errors.As`. The client is safe for concurrent use.
+- Exported identifiers have doc comments. Prefer zero dependencies.
+
+## Testing
+
+Test behaviour that can break, not everything:
+
+- **Backend**: parsing (including the pitfalls above), the sync, storage and HTTP handlers. Concurrency is the priority: no lost or duplicated rows, lookups during a swap, overlapping syncs, cancellation half way.
+- **SDKs**: against a local mock server, covering success, each error type, timeouts and retries.
+- Tests never call SUNAT or Turso. Use small fixtures with invented taxpayers.
+
+## Benchmarks
+
+Save results in `benchmarks/` as `.txt` tables with: date, hardware, rows, file size, workers, download time, load time, total time and final database size. Publish only measured numbers.
+
+## Releases
+
+Pushing a tag releases an SDK; ordinary pushes never publish.
+
+| SDK | Tag | Destination |
+| --- | --- | --- |
+| TypeScript | `sdks/typescript/vX.Y.Z` | npm |
+| Python | `sdks/python/vX.Y.Z` | PyPI |
+| Go | `sdks/go/vX.Y.Z` (format required by Go) | Go module proxy |
+
+- npm and PyPI use **trusted publishing** (OIDC). Never add registry tokens to the repository.
+- The tag version must match the package manifest; the workflow checks it. For TypeScript, also update `VERSION` in `src/index.ts`.
+- GitHub Actions are pinned to a commit SHA with the version in a comment.

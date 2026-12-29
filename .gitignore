@@ -1,0 +1,47 @@
+# Secrets and local configuration
+.env
+.env.*
+!.env.example
+.claude/settings.local.json
+
+# Dependencies
+node_modules/
+.venv/
+
+# Build output
+/bin/
+dist/
+*.tsbuildinfo
+*.tgz
+
+# Go
+*.test
+*.out
+go.work.sum
+
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Coverage
+coverage/
+.coverage
+
+# Local data: SQLite databases and SUNAT downloads (hundreds of MB)
+/data/
+*.db
+*.db-shm
+*.db-wal
+*.db-journal
+padron_reducido_*.zip
+padron_reducido_*.txt
+
+# Logs, editors and OS
+*.log
+.DS_Store
+.idea/
+.vscode/
