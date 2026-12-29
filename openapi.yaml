@@ -47,6 +47,42 @@ paths:
         '404': { $ref: '#/components/responses/MissingRUC' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoData' }
+  /v1/syncs:
+    post:
+      operationId: startSync
+      summary: Start a sync in the background, with write or admin scope
+      description: Follow it with GET /v1/syncs/latest. An unchanged file is not loaded again.
+      security:
+        - bearer: [write]
+      responses:
+        '202':
+          description: The sync has started
+          headers:
+            Location:
+              schema: { type: string, const: /v1/syncs/latest }
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sync' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/SyncRunning' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/ShuttingDown' }
+  /v1/syncs/latest:
+    get:
+      operationId: latestSync
+      summary: State of the running or most recent sync, with read, write or admin scope
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: The last sync, scheduled or on demand
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Sync' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/MissingSync' }
+        '500': { $ref: '#/components/responses/InternalError' }
   /v1/keys:
     get:
       operationId: listKeys
@@ -115,7 +151,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
-      description: Admin scope required (forbidden)
+      description: The key does not have the required scope (forbidden)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -140,6 +176,21 @@ components:
         Retry-After:
           description: Seconds until the next attempt
           schema: { type: integer, example: 120 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    SyncRunning:
+      description: A sync is already running, scheduled or on demand (sync_running)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    MissingSync:
+      description: No sync has run yet (sync_not_found)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ShuttingDown:
+      description: The API is stopping (shutting_down)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -179,6 +230,9 @@ components:
             - method_not_allowed
             - internal_error
             - no_data
+            - sync_running
+            - sync_not_found
+            - shutting_down
         message: { type: string, minLength: 1 }
     RUC:
       type: string
@@ -202,6 +256,27 @@ components:
         apartment: { type: [string, 'null'] }
         block: { type: [string, 'null'] }
         kilometer: { type: [string, 'null'] }
+    Sync:
+      type: object
+      required: [status, started_at, finished_at, rows_loaded, rows_rejected, error]
+      properties:
+        status:
+          type: string
+          enum: [running, succeeded, unchanged, failed]
+          description: Unchanged means that SUNAT had not published a new file.
+        started_at: { type: string, format: date-time }
+        finished_at:
+          type: [string, 'null']
+          format: date-time
+          description: Null while the sync is running
+        rows_loaded:
+          type: integer
+          minimum: 0
+          description: 0 unless this sync replaced the data
+        rows_rejected: { type: integer, minimum: 0 }
+        error:
+          type: [string, 'null']
+          description: Why the sync failed, for people. Null unless the status is failed.
     KeyInput:
       type: object
       required: [name, scope]

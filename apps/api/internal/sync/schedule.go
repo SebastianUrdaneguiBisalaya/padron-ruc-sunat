@@ -2,8 +2,6 @@ package sync
 
 import (
 	"context"
-	"errors"
-	"log/slog"
 	"time"
 
 	"github.com/robfig/cron/v3"
@@ -17,16 +15,7 @@ func Schedule(ctx context.Context, schedule cron.Schedule, zone *time.Location, 
 		if ctx.Err() != nil {
 			return
 		}
-		err := run(ctx)
-		switch {
-		case err == nil:
-		case errors.Is(err, ErrRunning):
-			slog.InfoContext(ctx, "sync skipped", "reason", err)
-		case errors.Is(err, context.Canceled) && ctx.Err() != nil:
-			slog.InfoContext(ctx, "sync canceled")
-		default:
-			slog.ErrorContext(ctx, "sync failed", "error", err)
-		}
+		logResult(ctx, run(ctx))
 	}
 
 	c := cron.New(cron.WithLocation(zone))

@@ -38,7 +38,7 @@ type CreatedKey struct {
 	Secret string `json:"secret"`
 }
 
-// Client looks up taxpayers and manages keys and is safe for concurrent use.
+// Client looks up taxpayers, runs syncs and manages keys. It is safe for concurrent use.
 type Client struct {
 	base, token string
 	timeout     time.Duration
@@ -143,6 +143,64 @@ func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
 		}
 	}
 	return taxpayer, nil
+}
+
+// SyncStatus is the stage or the outcome of a sync.
+type SyncStatus string
+
+const (
+	// SyncRunning means that the sync has not finished.
+	SyncRunning SyncStatus = "running"
+	// SyncSucceeded means that the sync replaced the data.
+	SyncSucceeded SyncStatus = "succeeded"
+	// SyncUnchanged means that SUNAT had not published a new file.
+	SyncUnchanged SyncStatus = "unchanged"
+	// SyncFailed means that the previous data is still in use.
+	SyncFailed SyncStatus = "failed"
+)
+
+// Sync is the state of a registry sync.
+type Sync struct {
+	Status    SyncStatus `json:"status"`
+	StartedAt time.Time  `json:"started_at"`
+	// FinishedAt is nil while the sync is running.
+	FinishedAt *time.Time `json:"finished_at"`
+	// RowsLoaded is 0 unless this sync replaced the data.
+	RowsLoaded   int `json:"rows_loaded"`
+	RowsRejected int `json:"rows_rejected"`
+	// Error is nil unless the sync failed.
+	Error *string `json:"error"`
+}
+
+func (s Sync) valid() bool {
+	switch s.Status {
+	case SyncRunning, SyncSucceeded, SyncUnchanged, SyncFailed:
+		return !s.StartedAt.IsZero() && (s.FinishedAt == nil) == (s.Status == SyncRunning)
+	}
+	return false
+}
+
+// StartSync starts a sync in the background. It needs a key with the Write scope
+// and fails with status 409 if a sync is already running. It never retries.
+func (c *Client) StartSync(ctx context.Context) (Sync, error) {
+	return c.sync(ctx, "POST", "/v1/syncs", 202)
+}
+
+// LatestSync returns the running or most recent sync. It fails with status 404 if
+// there has been none.
+func (c *Client) LatestSync(ctx context.Context) (Sync, error) {
+	return c.sync(ctx, "GET", "/v1/syncs/latest", 200)
+}
+
+func (c *Client) sync(ctx context.Context, method, path string, status int) (Sync, error) {
+	var result Sync
+	if err := c.do(ctx, method, path, nil, status, &result); err != nil {
+		return Sync{}, err
+	}
+	if !result.valid() {
+		return Sync{}, &APIError{status}
+	}
+	return result, nil
 }
 
 // CreateKey returns the secret once. It never retries the POST.

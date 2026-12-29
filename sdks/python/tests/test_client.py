@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timezone
 
 import httpx
 import pytest
@@ -119,3 +120,70 @@ def test_lookup() -> None:
             assert exc.value.status == 404
 
     asyncio.run(run())
+
+
+def test_syncs() -> None:
+    running = {
+        "status": "running",
+        "started_at": "2026-12-28T11:00:00Z",
+        "finished_at": None,
+        "rows_loaded": 0,
+        "rows_rejected": 0,
+        "error": None,
+        "extra": True,
+    }
+    failed = {
+        **running,
+        "status": "failed",
+        "finished_at": "2026-12-28T11:05:00Z",
+        "error": "network down",
+    }
+    posts = 0
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        nonlocal posts
+        if req.method == "POST":
+            assert req.url.path == "/v1/syncs"
+            posts += 1
+            return httpx.Response([202, 409, 503][posts - 1], json=running)
+        assert req.url.path == "/v1/syncs/latest"
+        return httpx.Response(200, json=failed)
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        Client("writer", http_client=http) as client,
+    ):
+        started = client.start_sync()
+        assert started.status == "running" and started.finished_at is None
+        assert started.started_at == datetime(2026, 12, 28, 11, tzinfo=timezone.utc)
+        for status in (409, 503):
+            with pytest.raises(APIError) as exc:
+                client.start_sync()
+            assert exc.value.status == status
+        assert posts == 3
+        latest = client.latest_sync()
+        assert latest.status == "failed" and latest.error == "network down"
+
+    async def run() -> None:
+        nonlocal posts
+        posts = 0
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http,
+            AsyncClient("writer", http_client=http) as client,
+        ):
+            assert await client.start_sync() == started
+            assert await client.latest_sync() == latest
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize(("status", "body"), [(404, {}), (200, {}), (200, {"status": "other"})])
+def test_latest_sync_error(status: int, body: dict[str, str]) -> None:
+    transport = httpx.MockTransport(lambda req: httpx.Response(status, json=body))
+    with (
+        httpx.Client(transport=transport) as http,
+        Client("reader", http_client=http) as client,
+        pytest.raises(APIError) as exc,
+    ):
+        client.latest_sync()
+    assert exc.value.status == status

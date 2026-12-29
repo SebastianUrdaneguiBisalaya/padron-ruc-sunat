@@ -94,16 +94,16 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 		return fmt.Errorf("create sync job: %w", err)
 	}
 
+	syncCtx, cancelSync := context.WithCancel(ctx)
 	server := &http.Server{
 		Addr:              listener.Addr().String(),
-		Handler:           httpapi.NewRouter(keyStore, store),
+		Handler:           httpapi.NewRouter(keyStore, store, syncs{syncCtx, job}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
-	syncCtx, cancelSync := context.WithCancel(ctx)
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
@@ -112,6 +112,7 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 	defer func() {
 		cancelSync()
 		<-syncDone
+		job.Wait()
 	}()
 
 	serveErr := make(chan error, 1)
@@ -136,6 +137,16 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 	}
 	return nil
 }
+
+// syncs lets a request start a sync that outlives it, until the API stops.
+type syncs struct {
+	ctx context.Context
+	job *sync.Job
+}
+
+func (s syncs) Start() (sync.State, error) { return s.job.Start(s.ctx) }
+
+func (s syncs) Last() (sync.State, bool) { return s.job.Last() }
 
 func healthcheck(port int) error {
 	client := http.Client{Timeout: 3 * time.Second}
