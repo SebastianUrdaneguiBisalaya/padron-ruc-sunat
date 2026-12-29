@@ -17,6 +17,7 @@ import (
 
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/httpapi"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
 )
 
 func main() {
@@ -47,6 +48,12 @@ func run(args []string) error {
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
+	store, err := storage.Open(ctx, cfg.DatabasePath)
+	if err != nil {
+		return fmt.Errorf("open storage: %w", err)
+	}
+	defer store.Close()
+
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
 		Handler:           httpapi.NewRouter(),

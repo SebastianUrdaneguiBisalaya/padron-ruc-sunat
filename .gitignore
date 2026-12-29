@@ -34,6 +34,7 @@ coverage/
 # Local data: SQLite databases and SUNAT downloads (hundreds of MB)
 /data/
 *.db
+*.db.loading/
 *.db-shm
 *.db-wal
 *.db-journal

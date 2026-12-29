@@ -1,6 +1,35 @@
 package config
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
+
+func TestDatabaseURL(t *testing.T) {
+	for _, tt := range []struct{ raw, path string }{
+		{"", "padron.db"},
+		{"file:/data/padron.db", "/data/padron.db"},
+		{"file:///data/my%20file.db", "/data/my file.db"},
+		{"file:local.db", "local.db"},
+		{"file:", ""},
+		{"file::memory:", ""},
+		{"file://secret@host/db", ""},
+		{"file:/data/db?token=secret", ""},
+		{"libsql://host/db?token=secret", ""},
+		{"https://secret%", ""},
+	} {
+		t.Run(tt.raw, func(t *testing.T) {
+			cfg, err := Load(func(key string) string { return map[string]string{"DATABASE_URL": tt.raw}[key] })
+			if tt.path == "" {
+				if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") || strings.Contains(err.Error(), "secret") {
+					t.Fatalf("unexpected error: %v", err)
+				}
+			} else if err != nil || cfg.DatabasePath != tt.path {
+				t.Fatalf("path = %q, %v", cfg.DatabasePath, err)
+			}
+		})
+	}
+}
 
 func TestLoad(t *testing.T) {
 	tests := []struct {
@@ -16,7 +45,7 @@ func TestLoad(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Load(func(string) string { return tt.port })
+			cfg, err := Load(func(key string) string { return map[string]string{"PORT": tt.port}[key] })
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Load() error = %v, wantErr %v", err, tt.wantErr)
 			}
