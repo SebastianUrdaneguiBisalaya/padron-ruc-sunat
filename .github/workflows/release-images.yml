@@ -1,0 +1,98 @@
+name: Release Docker images
+
+# Publishes the API and MCP images to GitHub Container Registry with the
+# built-in token, then creates the GitHub release. Both share one version.
+on:
+  push:
+    tags: ["v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check that the tag matches the version of the services
+        run: |
+          version="${GITHUB_REF_NAME#v}"
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$version" = "$(jq -r .version apps/mcp/package.json)"
+          grep -qF "version: \"$version\"" apps/mcp/src/app.ts
+          grep -qxF "  version: $version" openapi.yaml
+      - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
+        with:
+          go-version: 1.26.x
+          cache: false
+      - uses: oven-sh/setup-bun@0c5077e51419868618aeaa5fe8019c62421857d6 # v2.2.0
+        with:
+          bun-version-file: package.json
+          no-cache: true
+      - run: go vet ./...
+      - run: go test -race ./...
+      - run: bun install --frozen-lockfile --ignore-scripts
+      # The MCP server uses the built TypeScript SDK.
+      - run: bun run build
+      - run: bun run typecheck
+      - run: bun run test
+
+  publish:
+    needs: test
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      packages: write
+    env:
+      # Image names must be lowercase, unlike the name of the repository.
+      IMAGE: ghcr.io/sebastianurdaneguibisalaya/padron-ruc-sunat
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Sign in to GitHub Container Registry
+        env:
+          GITHUB_TOKEN: ${{ github.token }}
+        run: echo "$GITHUB_TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+      # The default builder cannot build for several platforms.
+      - run: docker buildx create --use
+      - name: Publish the version
+        run: |
+          for target in api mcp; do
+            docker buildx build --push --target "$target" \
+              --platform linux/amd64,linux/arm64 \
+              --tag "$IMAGE-$target:${GITHUB_REF_NAME#v}" .
+          done
+      - name: Start the published images
+        run: |
+          for target in api mcp; do
+            docker run --detach --name "$target" --network none --read-only --tmpfs /tmp \
+              --env API_ADMIN_KEY="$(openssl rand -hex 32)" "$IMAGE-$target:${GITHUB_REF_NAME#v}"
+            timeout 90 sh -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' $target)\" = healthy ]; do sleep 2; done" ||
+              { docker logs "$target"; exit 1; }
+          done
+      # "latest" moves only when both images work.
+      - name: Update latest
+        run: |
+          for target in api mcp; do
+            docker buildx imagetools create --tag "$IMAGE-$target:latest" \
+              "$IMAGE-$target:${GITHUB_REF_NAME#v}"
+          done
+
+  release:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    env:
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      # Only this workflow creates releases, so the latest one is the previous version.
+      - name: Create the GitHub release
+        run: |
+          previous="$(gh release view --json tagName --jq .tagName || true)"
+          gh release create "$GITHUB_REF_NAME" --verify-tag --generate-notes \
+            ${previous:+--notes-start-tag "$previous"}

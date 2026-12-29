@@ -16,6 +16,7 @@ x-service: &service
 services:
   api:
     <<: *service
+    image: ghcr.io/sebastianurdaneguibisalaya/padron-ruc-sunat-api:${IMAGE_VERSION:-latest}
     build:
       context: .
       target: api
@@ -35,6 +36,7 @@ services:
   mcp:
     <<: *service
     profiles: [mcp]
+    image: ghcr.io/sebastianurdaneguibisalaya/padron-ruc-sunat-mcp:${IMAGE_VERSION:-latest}
     build:
       context: .
       target: mcp
