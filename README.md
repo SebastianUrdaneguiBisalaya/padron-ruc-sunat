@@ -90,6 +90,40 @@ The API answers 202, or 409 if a sync is already running. Check its state with
 The status is `running`, `succeeded`, `unchanged` (SUNAT has not published a new
 file) or `failed`. A failed sync keeps the previous data.
 
+### Benchmark a local sync
+
+Run `make bench` on an idle machine with at least 10 GB free in the temporary
+directory. It downloads the registry once and writes a dated table in
+`benchmarks/`. It uses temporary SQLite databases and ignores `DATABASE_URL`.
+
+Set `BENCH_ZIP` to an existing archive to skip the download. To keep a new
+download for a second run, use a new path on the same volume as `TMPDIR`.
+Set `BENCH_HARDWARE` to the chip, core count, memory and OS for publication.
+The command adds the Go version.
+
+The sample contains the header and first million data lines, compressed again
+before timing. Load includes decompression, parsing and inserts. Index includes
+the last commit and publication. Total adds these times to verification and
+any download. Each archive is verified once per run.
+
+On December 29, 2026, an Apple M2 with 8 cores and 16 GiB of memory loaded
+18,608,609 rows and rejected one. The 396,949,824-byte ZIP took 28.488 seconds
+to download. That time depends mainly on SUNAT and the network. The second
+run reused the ZIP. All times below are in seconds.
+
+| Run | Workers | Verify | Load | Index | Total |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| [Download](benchmarks/20261229-010550.txt) | 1 | 5.623 | 49.890 | 12.092 | 96.093 |
+| Download | 2 | 5.623 | 48.171 | 12.300 | 94.582 |
+| Download | 4 | 5.623 | 46.425 | 11.995 | 92.531 |
+| [Cached](benchmarks/20261229-011154.txt) | 1 | 5.649 | 48.405 | 11.949 | 66.004 |
+| Cached | 2 | 5.649 | 48.029 | 12.085 | 65.763 |
+| Cached | 4 | 5.649 | 46.677 | 11.979 | 64.305 |
+
+We kept `SYNC_WORKERS=4`. Four parsers loaded the full registry 1.35 to 1.75
+seconds faster than two. Load times for those two settings varied by at most
+0.26 seconds between runs.
+
 ### Follow a sync in real time
 
 While a sync is running, `progress` says how far it has got:

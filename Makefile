@@ -9,6 +9,10 @@ install: ## Install the dependencies of every workspace
 	uv sync --locked
 	go mod download
 
+.PHONY: bench
+bench: ## Benchmark SQLite syncs (BENCH_ZIP reuses a local archive)
+	go run ./apps/api/cmd/bench
+
 dev-api: ## Run the API locally
 	go run ./apps/api/cmd/api
 
