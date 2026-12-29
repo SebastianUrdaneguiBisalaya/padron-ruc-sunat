@@ -19,7 +19,9 @@ func TestSyncSchedule(t *testing.T) {
 		{"30 6 * * MON,THU", "Asia/Tokyo", 59*time.Hour + 30*time.Minute},
 	} {
 		t.Run(tt.spec, func(t *testing.T) {
-			env := map[string]string{"SYNC_SCHEDULE": tt.spec, "SYNC_TIMEZONE": tt.zone}
+			env := map[string]string{
+				"SYNC_SCHEDULE": tt.spec, "SYNC_TIMEZONE": tt.zone, "API_ADMIN_KEY": strings.Repeat("a", 32),
+			}
 			cfg, err := Load(func(k string) string { return env[k] })
 			if err != nil {
 				t.Fatal(err)

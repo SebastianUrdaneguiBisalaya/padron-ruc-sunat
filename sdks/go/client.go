@@ -1,0 +1,197 @@
+package padronruc
+
+import (
+	"bytes"
+	"context"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"math/rand/v2"
+	"net/http"
+	"strconv"
+	"strings"
+	"time"
+)
+
+// Scope defines the permissions of an issued key.
+type Scope string
+
+const (
+	// Read permits lookups and status checks.
+	Read Scope = "read"
+	// Write includes Read and permits starting syncs.
+	Write Scope = "write"
+)
+
+// Key contains public metadata for an active key.
+type Key struct {
+	ID    string `json:"id"`
+	Name  string `json:"name"`
+	Scope Scope  `json:"scope"`
+}
+
+// CreatedKey includes the one-time credential.
+type CreatedKey struct {
+	Key
+	Secret string `json:"secret"`
+}
+
+// Client manages keys and is safe for concurrent use.
+type Client struct {
+	base, token string
+	timeout     time.Duration
+	http        *http.Client
+}
+
+// Option customizes a client.
+type Option func(*Client)
+
+// WithBaseURL selects a deployment.
+func WithBaseURL(base string) Option {
+	return func(c *Client) { c.base = strings.TrimRight(base, "/") }
+}
+
+// WithTimeout sets the timeout per attempt.
+func WithTimeout(d time.Duration) Option { return func(c *Client) { c.timeout = d } }
+
+// WithHTTPClient supplies the HTTP transport and client settings.
+func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
+
+// NewClient configures owner authentication.
+func NewClient(token string, opts ...Option) *Client {
+	c := &Client{"http://127.0.0.1:8080", token, 10 * time.Second, &http.Client{}}
+	for _, opt := range opts {
+		opt(c)
+	}
+	h := *c.http
+	h.CheckRedirect = func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }
+	c.http = &h
+	return c
+}
+
+// APIError reports an unexpected HTTP status or invalid success body.
+type APIError struct{ Status int }
+
+func (e *APIError) Error() string { return fmt.Sprintf("unexpected API response (HTTP %d)", e.Status) }
+
+// Is matches an API error by status.
+func (e *APIError) Is(target error) bool {
+	t, ok := target.(*APIError)
+	return ok && t.Status == e.Status
+}
+
+// NetworkError wraps a transport or response read failure.
+type NetworkError struct{ Err error }
+
+func (e *NetworkError) Error() string { return e.Err.Error() }
+func (e *NetworkError) Unwrap() error { return e.Err }
+
+func validID(id string) bool {
+	_, err := hex.DecodeString(id)
+	return len(id) == 32 && err == nil && strings.ToLower(id) == id
+}
+func (k Key) valid() bool {
+	return validID(k.ID) && k.Name != "" && (k.Scope == Read || k.Scope == Write)
+}
+
+// CreateKey returns the secret once. It never retries the POST.
+func (c *Client) CreateKey(ctx context.Context, name string, scope Scope) (CreatedKey, error) {
+	body, err := json.Marshal(map[string]string{"name": name, "scope": string(scope)})
+	if err != nil {
+		return CreatedKey{}, err
+	}
+	var result CreatedKey
+	if err = c.do(ctx, "POST", "/v1/keys", body, 201, &result); err != nil {
+		return CreatedKey{}, err
+	}
+	if !result.valid() || result.Secret == "" {
+		return CreatedKey{}, &APIError{201}
+	}
+	return result, nil
+}
+
+// ListKeys returns active keys without secrets.
+func (c *Client) ListKeys(ctx context.Context) ([]Key, error) {
+	var list []Key
+	if err := c.do(ctx, "GET", "/v1/keys", nil, 200, &list); err != nil {
+		return nil, err
+	}
+	if list == nil {
+		return nil, &APIError{200}
+	}
+	for _, k := range list {
+		if !k.valid() {
+			return nil, &APIError{200}
+		}
+	}
+	return list, nil
+}
+
+// RevokeKey removes a key by ID. Repeated calls are safe.
+func (c *Client) RevokeKey(ctx context.Context, id string) error {
+	if !validID(id) {
+		return errors.New("invalid key ID")
+	}
+	return c.do(ctx, "DELETE", "/v1/keys/"+id, nil, 204, nil)
+}
+
+func (c *Client) do(ctx context.Context, method, path string, body []byte, status int, out any) error {
+	for attempt := 0; ; attempt++ {
+		wait, err := c.attempt(ctx, method, path, body, status, out)
+		if err == nil || method == "POST" || attempt == 2 || wait < 0 {
+			return err
+		}
+		delay := time.Duration(100<<attempt)*time.Millisecond + rand.N(100*time.Millisecond)
+		select {
+		case <-ctx.Done():
+			return ctx.Err()
+		case <-time.After(max(delay, wait)):
+		}
+	}
+}
+
+func (c *Client) attempt(ctx context.Context, method, path string, body []byte, status int, out any) (time.Duration, error) {
+	ctx, cancel := context.WithTimeout(ctx, c.timeout)
+	defer cancel()
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
+	if err != nil {
+		return -1, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	if body != nil {
+		req.Header.Set("Content-Type", "application/json")
+	}
+	res, err := c.http.Do(req)
+	if err != nil {
+		return 0, &NetworkError{err}
+	}
+	defer res.Body.Close()
+	if res.StatusCode != status {
+		wait := time.Duration(-1)
+		if res.StatusCode == 429 || res.StatusCode >= 500 && res.StatusCode < 600 {
+			wait = 0
+			raw := res.Header.Get("Retry-After")
+			if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+				wait = time.Duration(seconds) * time.Second
+			} else if date, err := http.ParseTime(raw); err == nil {
+				wait = max(0, time.Until(date))
+			}
+			if wait > c.timeout {
+				wait = -1
+			}
+		}
+		return wait, &APIError{res.StatusCode}
+	}
+	if out != nil {
+		data, err := io.ReadAll(res.Body)
+		if err != nil {
+			return 0, &NetworkError{err}
+		}
+		if json.Unmarshal(data, out) != nil {
+			return -1, &APIError{status}
+		}
+	}
+	return 0, nil
+}

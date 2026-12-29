@@ -7,6 +7,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,6 +34,7 @@ func TestHealthcheckWhileStorageIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PORT", port)
+	t.Setenv("API_ADMIN_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("DATABASE_URL", "file:"+path)
 	if err := run([]string{"healthcheck"}); err != nil {
 		t.Fatal(err)
@@ -59,7 +61,9 @@ func TestServeDuringInitialSync(t *testing.T) {
 }
 
 func testInitialSync(t *testing.T, failListener bool) {
-	cfg, err := config.Load(func(string) string { return "" })
+	cfg, err := config.Load(func(key string) string {
+		return map[string]string{"API_ADMIN_KEY": strings.Repeat("a", 32)}[key]
+	})
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -22,6 +22,7 @@ services:
     environment:
       PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:-file:/data/padron.db}
+      API_ADMIN_KEY: ${API_ADMIN_KEY:?Set API_ADMIN_KEY in .env}
       SYNC_WORKERS: ${SYNC_WORKERS:-4}
       SYNC_SCHEDULE: "${SYNC_SCHEDULE:-0 6 * * *}"
       SYNC_TIMEZONE: ${SYNC_TIMEZONE:-America/Lima}

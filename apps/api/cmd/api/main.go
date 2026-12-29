@@ -19,6 +19,7 @@ import (
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/httpapi"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/keys"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/sync"
 )
@@ -82,6 +83,11 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 		return fmt.Errorf("open storage: %w", err)
 	}
 	defer store.Close()
+	keyStore, err := keys.Open(ctx, cfg.DatabasePath, cfg.AdminKey)
+	if err != nil {
+		return fmt.Errorf("open API keys: %w", err)
+	}
+	defer keyStore.Close()
 
 	job, err := sync.New(store, downloader, cfg.DatabasePath, cfg.SyncWorkers)
 	if err != nil {
@@ -90,7 +96,7 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 
 	server := &http.Server{
 		Addr:              listener.Addr().String(),
-		Handler:           httpapi.NewRouter(),
+		Handler:           httpapi.NewRouter(keyStore),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

@@ -1,0 +1,98 @@
+openapi: 3.1.0
+info:
+  title: Padrón RUC SUNAT
+  version: 0.1.0
+security:
+  - owner: []
+paths:
+  /healthz:
+    get:
+      security: []
+      responses:
+        '200':
+          description: Healthy
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [status]
+                properties:
+                  status: { const: ok }
+  /v1/keys:
+    get:
+      operationId: listKeys
+      responses:
+        '200':
+          description: Active issued keys in creation order
+          content:
+            application/json:
+              schema:
+                type: array
+                items: { $ref: '#/components/schemas/Key' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { description: Storage error }
+    post:
+      operationId: createKey
+      requestBody:
+        required: true
+        description: Up to 16 KiB. Surrounding whitespace is trimmed from the name.
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/KeyInput'
+      responses:
+        '201':
+          description: Save the secret now. It cannot be retrieved again.
+          content:
+            application/json:
+              schema:
+                allOf:
+                  - $ref: '#/components/schemas/Key'
+                  - type: object
+                    required: [secret]
+                    properties:
+                      secret: { type: string, minLength: 1 }
+        '400': { description: Invalid name, scope or request body }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { description: Storage error }
+  /v1/keys/{id}:
+    delete:
+      operationId: revokeKey
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema: { type: string }
+      responses:
+        '204': { description: Key revoked or already absent }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { description: Storage error }
+components:
+  securitySchemes:
+    owner:
+      type: http
+      scheme: bearer
+      description: Only API_ADMIN_KEY can manage keys.
+  responses:
+    Unauthorized:
+      description: Missing, unknown or revoked credential
+    Forbidden:
+      description: Owner scope required
+  schemas:
+    KeyInput:
+      type: object
+      required: [name, scope]
+      additionalProperties: false
+      properties:
+        name: { type: string, pattern: '\S' }
+        scope: { type: string, enum: [read, write] }
+    Key:
+      type: object
+      required: [id, name, scope]
+      properties:
+        id: { type: string, pattern: '^[0-9a-f]{32}$' }
+        name: { type: string, minLength: 1 }
+        scope: { type: string, enum: [read, write] }
