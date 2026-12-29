@@ -1,38 +1,144 @@
-# Padrón RUC SUNAT
+# Peruvian RUC Lookup Service
 
-## Configure API keys
+Self-hosted HTTP API to look up Peruvian taxpayers, people and companies, by RUC, their
+11-digit tax identification number.
 
-Copy `.env.example` to `.env` and set `API_ADMIN_KEY` to the output of
-`openssl rand -hex 32`. The API requires at least 32 printable ASCII characters
-without spaces. Run `make up` to start Docker Compose. For `make dev-api`,
-export the variable in your shell first.
+SUNAT, the Peruvian tax authority, offers individual lookups only through a web page
+protected by Cloudflare, which is unreliable to automate. It also publishes the full
+registry as a daily file. This service downloads that file on a schedule, loads it into
+SQLite and answers lookups from your own server.
 
-Only `GET /healthz` is public. Use HTTPS outside localhost. Send the owner
-key as `Authorization: Bearer <key>` to manage issued keys.
+- **Independent lookups.** Once the registry is loaded, lookups do not depend on SUNAT.
+- **Safe updates.** Each sync loads the new registry separately. The current data keeps
+  answering lookups until the new data is complete, and stays in use if the sync fails.
+- **Access control.** API keys with `read` or `write` scope, which you can revoke at any time.
+- **Ready to integrate.** SDKs for TypeScript, Python and Go, and an optional MCP server for
+  AI assistants.
 
-| Request | Result |
-| --- | --- |
-| `POST /v1/keys` with `{"name":"billing","scope":"read"}` | Returns the ID, name, scope and one-time secret. Save the secret immediately. |
-| `GET /v1/keys` | Lists active issued keys without secrets. |
-| `DELETE /v1/keys/{id}` | Revokes access on the next request. |
+This is an independent project. It is not affiliated with or endorsed by SUNAT.
 
-The `write` scope includes `read`. Neither scope can manage keys.
-See the [OpenAPI contract](openapi.yaml) for response formats and errors.
+## Contents
 
-The API stores metadata and SHA-256 digests beside the registry in
-`<database path>.keys.db`. Preserve this file when moving the registry.
-To rotate the owner key, change `API_ADMIN_KEY` and recreate the API container.
-Issued keys remain valid.
+- [Requirements](#requirements)
+- [Installation](#installation)
+- [Configuration](#configuration)
+- [API](#api)
+- [SDKs](#sdks)
+- [MCP server](#mcp-server)
+- [Operation](#operation)
+- [Performance](#performance)
+- [Storage options](#storage-options)
+- [Contributing](#contributing)
+- [Security](#security)
+- [License](#license)
 
-## Look up a RUC
+## Requirements
 
-Use a key with at least `read` scope. Keep all 11 digits, including leading zeros.
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose, Git and Make.
+- Outbound HTTPS access to `www2.sunat.gob.pe`.
+- The following resources:
 
-```sh
-curl -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/ruc/00123456789
-```
+| Resource | Measured | Recommended |
+| --- | --- | --- |
+| Memory | Up to 120 MiB for the API during a sync, and 17 MiB for the MCP server | 1 GB |
+| Disk | 1.9 GB for the registry, and up to 4.3 GB while a sync replaces it | 10 GB free |
 
-A successful lookup returns all 15 fields. This example uses an invented taxpayer.
+These are the peaks of two full syncs in Docker on December 29, 2026, sampled every few
+seconds. The disk figures do not include the Docker images or the temporary files that
+SQLite uses to build the index. The recommendations leave room for them and for growth.
+
+## Installation
+
+1. Get the code and create the configuration file:
+
+   ```sh
+   git clone https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git
+   cd padron-ruc-sunat
+   cp .env.example .env
+   ```
+
+2. Generate the owner key, and set it as `API_ADMIN_KEY` in `.env`:
+
+   ```sh
+   openssl rand -hex 32
+   ```
+
+3. Build and start the service:
+
+   ```sh
+   make up
+   ```
+
+   The first sync starts immediately and takes a few minutes. Until it finishes, lookups
+   return HTTP 503. Run `make logs` to follow it: it ends with the message `sync finished`.
+
+4. Create the first API key. The owner key is only for managing keys, so give each
+   application its own:
+
+   ```sh
+   export API_ADMIN_KEY="<the value from .env>"
+   curl -X POST http://localhost:8080/v1/keys \
+     -H "Authorization: Bearer $API_ADMIN_KEY" \
+     -H "Content-Type: application/json" \
+     -d '{"name":"billing","scope":"read"}'
+   ```
+
+   Save the `secret` of the response now. It cannot be retrieved again.
+
+5. Look up a RUC. This one belongs to SUNAT:
+
+   ```sh
+   export API_KEY="<the secret>"
+   curl -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/ruc/20131312955
+   ```
+
+By default, the service only accepts connections from the same machine. To publish it, put
+it behind a reverse proxy with HTTPS. See how to
+[secure your deployment](SECURITY.md#secure-your-deployment).
+
+## Configuration
+
+Set these variables in `.env`, then run `make up` to apply them. Only `API_ADMIN_KEY` is
+required.
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `API_ADMIN_KEY` | | Owner key: at least 32 printable ASCII characters without spaces |
+| `SYNC_SCHEDULE` | `0 6 * * *` | When to sync, as a cron expression with five fields |
+| `SYNC_TIMEZONE` | `America/Lima` | IANA time zone of `SYNC_SCHEDULE` |
+| `SYNC_WORKERS` | `4` | Goroutines that parse the file, from 1 to 64 |
+| `DATABASE_URL` | `file:/data/padron.db` | SQLite file. In Docker, keep it in `/data`, which is the persistent volume. |
+| `BIND_ADDRESS` | `127.0.0.1` | Host interface on which the ports are published |
+| `API_PORT` | `8080` | Host port of the API |
+| `COMPOSE_PROFILES` | | Set it to `mcp` to deploy the [MCP server](#mcp-server) too |
+| `MCP_PORT` | `3000` | Host port of the MCP server |
+| `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names that the MCP server accepts, separated by commas |
+
+SUNAT usually publishes the file early in the morning, Lima time. A sync that finds no new
+file ends without loading anything.
+
+## API
+
+Send the key in every request as `Authorization: Bearer <key>`.
+
+| Endpoint | Scope | Description |
+| --- | --- | --- |
+| `GET /healthz` | Public | Check that the API is running |
+| `GET /v1/ruc/{ruc}` | `read` | Look up a taxpayer |
+| `POST /v1/syncs` | `write` | Start a sync in the background |
+| `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
+| `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
+| `POST /v1/keys` | Owner key | Create a key |
+| `GET /v1/keys` | Owner key | List the active keys, without their secrets |
+| `DELETE /v1/keys/{id}` | Owner key | Revoke a key, effective on the next request |
+
+The `write` scope includes `read`, and the owner key can use every endpoint. The
+[OpenAPI document](openapi.yaml) describes every request, response and error.
+
+### Look up a taxpayer
+
+`GET /v1/ruc/{ruc}` needs the 11 digits, including any leading zeros. This response shows
+an invented taxpayer:
 
 ```json
 {
@@ -54,107 +160,78 @@ A successful lookup returns all 15 fields. This example uses an invented taxpaye
 }
 ```
 
-An unknown RUC returns HTTP 404. Use the stable `code` to handle errors.
+- Values are text, exactly as SUNAT publishes them. A value missing from the registry is
+  `null`. Most taxpayers have no address.
+- `status` is the taxpayer status and `condition` is the condition of the tax address.
+  SUNAT cuts both to 20 characters, and may add new values.
+- `ubigeo` is the code of the district: two digits for the region, two for the province and
+  two for the district.
+
+### Handle errors
+
+Errors have a stable `code` for programs and a `message` for people, which may change:
 
 ```json
 {"code":"ruc_not_found","message":"RUC not found."}
 ```
 
-A malformed RUC returns 400. Before the first successful sync, a valid lookup
-returns 503 with `Retry-After: 120` (seconds).
+| Status | Code | Meaning |
+| --- | --- | --- |
+| 400 | `invalid_ruc` | The RUC does not have exactly 11 digits |
+| 401 | `unauthorized` | The key is missing, unknown or revoked |
+| 403 | `forbidden` | The key does not have the required scope |
+| 404 | `ruc_not_found` | The RUC is not in the registry |
+| 409 | `sync_running` | A sync is already running |
+| 503 | `no_data` | The registry has not been loaded yet. `Retry-After` says how long to wait. |
 
-## Start a sync
+### Start and follow a sync
 
-The registry is synced on `SYNC_SCHEDULE`. To start a sync at any other time, use
-a key with `write` scope. It runs in the background.
+The registry is synced on `SYNC_SCHEDULE`. To start a sync at any other time, use a key with
+`write` scope:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/syncs
 ```
 
-The API answers 202, or 409 if a sync is already running. Check its state with
-`read` scope at `GET /v1/syncs/latest`.
+The API answers 202 and runs the sync in the background. `GET /v1/syncs/latest` returns
+its state:
 
 ```json
 {
-  "status": "succeeded",
+  "status": "running",
   "started_at": "2026-12-28T11:00:00Z",
-  "finished_at": "2026-12-28T11:05:12Z",
-  "rows_loaded": 18608609,
-  "rows_rejected": 1,
+  "finished_at": null,
+  "rows_loaded": 0,
+  "rows_rejected": 0,
   "error": null,
-  "progress": null
+  "progress": {
+    "stage": "loading",
+    "percent": 41.7,
+    "bytes_received": 397312345,
+    "bytes_total": 397312345,
+    "rows_loaded": 7760000,
+    "rows_rejected": 1
+  }
 }
 ```
 
-The status is `running`, `succeeded`, `unchanged` (SUNAT has not published a new
-file) or `failed`. A failed sync keeps the previous data.
+- `status` is `running`, `succeeded`, `unchanged` (SUNAT has not published a new file) or
+  `failed`.
+- `stage` is `downloading`, `verifying`, `loading` or `indexing`.
+- `percent` refers to the current stage. It is `null` while indexing, which cannot be
+  measured.
 
-### Benchmark a local sync
-
-Run `make bench` on an idle machine with at least 10 GB free in the temporary
-directory. It downloads the registry once and writes a dated table in
-`benchmarks/`. It uses temporary SQLite databases and ignores `DATABASE_URL`.
-
-Set `BENCH_ZIP` to an existing archive to skip the download. To keep a new
-download for a second run, use a new path on the same volume as `TMPDIR`.
-Set `BENCH_HARDWARE` to the chip, core count, memory and OS for publication.
-The command adds the Go version.
-
-The sample contains the header and first million data lines, compressed again
-before timing. Load includes decompression, parsing and inserts. Index includes
-the last commit and publication. Total adds these times to verification and
-any download. Each archive is verified once per run.
-
-On December 29, 2026, an Apple M2 with 8 cores and 16 GiB of memory loaded
-18,608,609 rows and rejected one. The 396,949,824-byte ZIP took 28.488 seconds
-to download. That time depends mainly on SUNAT and the network. The second
-run reused the ZIP. All times below are in seconds.
-
-| Run | Workers | Verify | Load | Index | Total |
-| --- | ---: | ---: | ---: | ---: | ---: |
-| [Download](benchmarks/20261229-010550.txt) | 1 | 5.623 | 49.890 | 12.092 | 96.093 |
-| Download | 2 | 5.623 | 48.171 | 12.300 | 94.582 |
-| Download | 4 | 5.623 | 46.425 | 11.995 | 92.531 |
-| [Cached](benchmarks/20261229-011154.txt) | 1 | 5.649 | 48.405 | 11.949 | 66.004 |
-| Cached | 2 | 5.649 | 48.029 | 12.085 | 65.763 |
-| Cached | 4 | 5.649 | 46.677 | 11.979 | 64.305 |
-
-We kept `SYNC_WORKERS=4`. Four parsers loaded the full registry 1.35 to 1.75
-seconds faster than two. Load times for those two settings varied by at most
-0.26 seconds between runs.
-
-### Follow a sync in real time
-
-While a sync is running, `progress` says how far it has got:
-
-```json
-{
-  "stage": "loading",
-  "percent": 41.7,
-  "bytes_received": 397312345,
-  "bytes_total": 397312345,
-  "rows_loaded": 7760000,
-  "rows_rejected": 1
-}
-```
-
-The stages are `downloading`, `verifying`, `loading` and `indexing`. The percentage
-is that of the stage, and is `null` while indexing, which cannot be measured.
-
-`GET /v1/syncs/latest/events` (`read` scope) sends the same object about once per
-second as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events),
-until the sync ends. The SDKs read it with `watchSync` (TypeScript), `watch_sync`
-(Python) and `WatchSync` (Go), which reconnect if the connection is cut.
+`GET /v1/syncs/latest/events` sends the same object about once per second, as
+[Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events),
+until the sync ends:
 
 ```sh
 curl -N -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/syncs/latest/events
 ```
 
-To show the progress on a web page, **do not send the API key to the browser**:
-anyone who opens the page could copy it. Let your own server add the key and pass
-the stream on, and protect that route like the rest of your site. For example, with
-Bun:
+To show the progress on a web page, **do not send the API key to the browser**: anyone who
+opens the page could copy it. Let your own server add the key and forward the stream, and
+protect that route like the rest of your site. For example, with Bun:
 
 ```ts
 Bun.serve({
@@ -188,20 +265,187 @@ events.onmessage = ({ data }) => {
 };
 ```
 
-## Use it from an AI assistant
+## SDKs
 
-The optional MCP server gives AI assistants a tool, `lookup_ruc`, to look up a RUC.
-To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run `make up`,
-or run `make up-mcp`. It listens on `http://localhost:3000/mcp`.
+The three SDKs offer the same operations: look up a RUC, start and follow syncs, and manage
+keys. They validate the RUC before sending it, use typed errors, and retry temporary
+failures of requests that are safe to repeat.
 
-Give each assistant its own key with `read` scope. The MCP server forwards the key to
-the API and stores none. A request without a valid key gets 401. For example, with
-Claude Code:
+The SDKs are not published in the package registries yet. Until then, install them from this
+repository. The examples read the key from `API_KEY` and use the default address,
+`http://127.0.0.1:8080`.
+
+### TypeScript
+
+Runs on Node.js 22 or later, Bun and Deno. Build the package with
+[Bun](https://bun.sh), from the root of this repository:
 
 ```sh
-claude mcp add --transport http padron-ruc http://localhost:3000/mcp \
+bun install --frozen-lockfile
+bun run --filter padron-ruc-sunat build
+cd sdks/typescript && bun pm pack
+```
+
+Then, in your project, run `npm install <path>/padron-ruc-sunat-0.1.0.tgz`.
+
+```ts
+import { Client, NotFoundError } from "padron-ruc-sunat";
+
+const client = new Client(process.env.API_KEY ?? "", {
+  baseUrl: "http://127.0.0.1:8080",
+});
+
+try {
+  const taxpayer = await client.lookup("20131312955");
+  console.log(taxpayer.name, taxpayer.status);
+} catch (error) {
+  if (!(error instanceof NotFoundError)) throw error;
+  console.log("The RUC is not in the registry.");
+}
+```
+
+### Python
+
+Requires Python 3.10 or later.
+
+```sh
+pip install "padron-ruc-sunat @ git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git#subdirectory=sdks/python"
+```
+
+```python
+import os
+
+from padron_ruc_sunat import Client, NotFoundError
+
+with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
+    try:
+        taxpayer = client.lookup("20131312955")
+        print(taxpayer.name, taxpayer.status)
+    except NotFoundError:
+        print("The RUC is not in the registry.")
+```
+
+`AsyncClient` offers the same operations for `asyncio`.
+
+### Go
+
+Requires Go 1.25 or later.
+
+```sh
+go get github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go@main
+```
+
+```go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	padronruc "github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go"
+)
+
+func main() {
+	client := padronruc.NewClient(os.Getenv("API_KEY"),
+		padronruc.WithBaseURL("http://127.0.0.1:8080"))
+
+	taxpayer, err := client.Lookup(context.Background(), "20131312955")
+	if errors.Is(err, padronruc.ErrNotFound) {
+		fmt.Println("The RUC is not in the registry.")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(taxpayer.Name, taxpayer.Status)
+}
+```
+
+## MCP server
+
+The optional [MCP](https://modelcontextprotocol.io) server gives AI assistants one tool,
+`lookup_ruc`, which looks up a taxpayer by RUC. It cannot search by name.
+
+To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run `make up`. It
+listens on `http://localhost:3000/mcp`.
+
+Give each assistant its own key with `read` scope. The server forwards the key to the API
+and does not store it. For example, with Claude Code:
+
+```sh
+claude mcp add --transport http ruc-lookup http://localhost:3000/mcp \
   --header "Authorization: Bearer $API_KEY"
 ```
 
-If you publish it under another host name, add that name to `MCP_ALLOWED_HOSTS`.
-Outside Docker, `API_URL` is the address of the API, by default `http://127.0.0.1:8080`.
+If you publish the server under another host name, add that name to `MCP_ALLOWED_HOSTS`.
+
+## Operation
+
+| Task | Command |
+| --- | --- |
+| Show the state of the services | `make ps` |
+| Follow the logs | `make logs` |
+| Stop the services and keep the data | `make down` |
+| Update to the latest version | `git pull`, then `make up` |
+
+**Back up the API keys.** The registry can always be downloaded again, but the issued keys
+cannot be recovered. They are stored apart from the registry, as SHA-256 digests:
+
+```sh
+docker compose cp api:/data/padron.db.keys.db ./keys-backup.db
+```
+
+**Rotate the owner key.** Change `API_ADMIN_KEY` in `.env` and run `make up`. The issued keys
+remain valid.
+
+## Performance
+
+A full sync took about one and a half minutes, including the download, on an Apple M2 with
+8 cores and 16 GiB of memory, running the API code directly on macOS. It loaded
+18,608,609 rows on December 29, 2026. Times are in seconds:
+
+| Workers | Download | Verify | Load | Index | Total |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 1 | 28.5 | 5.6 | 49.9 | 12.1 | 96.1 |
+| 2 | 28.5 | 5.6 | 48.2 | 12.3 | 94.6 |
+| 4 | 28.5 | 5.6 | 46.4 | 12.0 | 92.5 |
+
+The file was downloaded once, and that time depends mainly on SUNAT and the network. More
+workers help little, because SQLite allows only one writer at a time.
+
+The full results are in [`benchmarks/`](benchmarks): the
+[run above](benchmarks/20261229-010550.txt) and a
+[second run](benchmarks/20261229-011154.txt) without the download. To measure your own
+hardware, see [Benchmarks](CONTRIBUTING.md#benchmarks).
+
+## Storage options
+
+| | Local SQLite | Turso Cloud |
+| --- | --- | --- |
+| Status | Supported | Not supported. Evaluated and [postponed](https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/issues/11). |
+| Where the data is | One file on your server | Managed cloud database, plus a local copy to calculate the daily changes |
+| Cost | No database fees, only the disk of your server | Billed by plan and rows written |
+
+On December 29, 2026, the [Turso plans](https://turso.tech/pricing) included 10 million
+written rows per month in the Free plan and 25 million in the Developer plan. The first
+load alone inserts 18.6 million rows: it does not fit in the Free plan, and would use about
+74% of the Developer plan. We did not measure the rows that Turso actually bills. In
+addition, its Go driver did not recover reliably from interrupted uploads in our tests.
+
+## Contributing
+
+Contributions are welcome. [CONTRIBUTING.md](CONTRIBUTING.md) explains the setup, the
+commands and the pull request process. Everyone who takes part must follow the
+[Code of Conduct](CODE_OF_CONDUCT.md).
+
+## Security
+
+Do not report vulnerabilities in public issues. [SECURITY.md](SECURITY.md) explains how to
+report them privately.
+
+## License
+
+[MIT](LICENSE)
