@@ -12,7 +12,7 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
 )
 
 func openStore(t *testing.T, path string) *Store {

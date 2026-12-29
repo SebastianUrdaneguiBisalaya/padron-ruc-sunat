@@ -10,8 +10,8 @@ import (
 	"sync"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
 )
 
 // defaultMinRows is the fewest valid rows a padrón can plausibly have. It had

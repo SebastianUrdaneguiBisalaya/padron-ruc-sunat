@@ -11,7 +11,7 @@ and SDKs up to date.
 **Do not open a public issue, discussion or pull request.** Report it privately through
 GitHub:
 
-1. Open the [new advisory form](https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/security/advisories/new).
+1. Open the [new advisory form](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/security/advisories/new).
    You can also find it in the **Security** tab of the repository, under
    **Report a vulnerability**.
 2. Include as much of the following as you can:

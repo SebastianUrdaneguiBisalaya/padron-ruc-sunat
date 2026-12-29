@@ -4,7 +4,7 @@ import {
   OAuthError,
   OAuthErrorCode,
 } from "@modelcontextprotocol/server";
-import { type Client, UnauthorizedError } from "padron-ruc-sunat";
+import { type Client, UnauthorizedError } from "peru-ruc-lookup";
 
 /** How long to wait for the API to check a key. */
 const checkTimeoutMs = 2000;

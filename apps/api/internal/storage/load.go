@@ -9,7 +9,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
 )
 
 const (

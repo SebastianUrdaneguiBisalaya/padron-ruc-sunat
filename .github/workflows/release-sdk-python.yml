@@ -23,9 +23,9 @@ jobs:
         with:
           enable-cache: false
       - name: Check that the tag matches pyproject.toml
-        run: test "${GITHUB_REF_NAME##*/v}" = "$(uv version --package padron-ruc-sunat --short)"
+        run: test "${GITHUB_REF_NAME##*/v}" = "$(uv version --package peru-ruc-lookup --short)"
       - run: uv sync --locked
       - run: uv run mypy
       - run: uv run pytest
-      - run: uv build --package padron-ruc-sunat --out-dir dist
+      - run: uv build --package peru-ruc-lookup --out-dir dist
       - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

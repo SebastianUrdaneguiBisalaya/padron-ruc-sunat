@@ -13,9 +13,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/config"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/storage"
 )
 
 func TestHealthcheckWhileStorageIsOpen(t *testing.T) {

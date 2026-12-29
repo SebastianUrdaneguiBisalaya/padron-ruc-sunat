@@ -5,7 +5,7 @@ import {
   ForbiddenError,
   NotFoundError,
   UnauthorizedError,
-} from "padron-ruc-sunat";
+} from "peru-ruc-lookup";
 import * as z from "zod";
 
 const text = z.string().nullable();

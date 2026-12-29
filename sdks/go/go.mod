@@ -1,3 +1,3 @@
-module github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go
+module github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go
 
 go 1.25.0

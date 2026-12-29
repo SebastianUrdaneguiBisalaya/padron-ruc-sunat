@@ -9,8 +9,8 @@ resolution-markers = [
 
 [manifest]
 members = [
-    "padron-ruc-sunat",
-    "padron-ruc-sunat-workspace",
+    "peru-ruc-lookup",
+    "peru-ruc-lookup-workspace",
 ]
 
 [[package]]
@@ -420,7 +420,7 @@ wheels = [
 ]
 
 [[package]]
-name = "padron-ruc-sunat"
+name = "peru-ruc-lookup"
 version = "0.1.0"
 source = { editable = "sdks/python" }
 dependencies = [
@@ -435,11 +435,11 @@ requires-dist = [
 ]
 
 [[package]]
-name = "padron-ruc-sunat-workspace"
+name = "peru-ruc-lookup-workspace"
 version = "0.0.0"
 source = { virtual = "." }
 dependencies = [
-    { name = "padron-ruc-sunat" },
+    { name = "peru-ruc-lookup" },
 ]
 
 [package.dev-dependencies]
@@ -450,7 +450,7 @@ dev = [
 ]
 
 [package.metadata]
-requires-dist = [{ name = "padron-ruc-sunat", editable = "sdks/python" }]
+requires-dist = [{ name = "peru-ruc-lookup", editable = "sdks/python" }]
 
 [package.metadata.requires-dev]
 dev = [

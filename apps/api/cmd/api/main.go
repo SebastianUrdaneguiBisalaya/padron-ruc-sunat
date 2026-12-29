@@ -1,4 +1,4 @@
-// Command api runs the padron-ruc-sunat HTTP API.
+// Command api runs the peru-ruc-lookup HTTP API.
 //
 // "api healthcheck" probes a running instance and exits non-zero when it is
 // unhealthy. The production image has no shell or curl, so Docker uses it.
@@ -16,12 +16,12 @@ import (
 	"syscall"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/httpapi"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/keys"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/sync"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/config"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/httpapi"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/keys"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/storage"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/sync"
 )
 
 // Docker sends SIGKILL ten seconds after SIGTERM.

@@ -1,4 +1,4 @@
-name: padron-ruc-sunat
+name: peru-ruc-lookup
 
 x-service: &service
   restart: unless-stopped
@@ -16,6 +16,7 @@ x-service: &service
 services:
   api:
     <<: *service
+    image: ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-api:${IMAGE_VERSION:-latest}
     build:
       context: .
       target: api
@@ -35,6 +36,7 @@ services:
   mcp:
     <<: *service
     profiles: [mcp]
+    image: ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-mcp:${IMAGE_VERSION:-latest}
     build:
       context: .
       target: mcp

@@ -1,4 +1,4 @@
-package padronruc
+package peruruc
 
 import (
 	"bufio"

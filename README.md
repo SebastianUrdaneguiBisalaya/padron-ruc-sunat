@@ -34,8 +34,8 @@ This is an independent project. It is not affiliated with or endorsed by SUNAT.
 
 ## Requirements
 
-- [Docker](https://docs.docker.com/get-docker/) with Docker Compose, Git and Make.
-- Outbound HTTPS access to `www2.sunat.gob.pe`.
+- [Docker](https://docs.docker.com/get-docker/) with Docker Compose, on `amd64` or `arm64`.
+- Outbound HTTPS access to `www2.sunat.gob.pe` and `ghcr.io`.
 - The following resources:
 
 | Resource | Measured | Recommended |
@@ -49,12 +49,12 @@ SQLite uses to build the index. The recommendations leave room for them and for 
 
 ## Installation
 
-1. Get the code and create the configuration file:
+1. Download the Docker Compose file and the example configuration to a new directory:
 
    ```sh
-   git clone https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git
-   cd padron-ruc-sunat
-   cp .env.example .env
+   mkdir peru-ruc-lookup && cd peru-ruc-lookup
+   curl -fsSLO https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/main/docker-compose.yml
+   curl -fsSL -o .env https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/main/.env.example
    ```
 
 2. Generate the owner key, and set it as `API_ADMIN_KEY` in `.env`:
@@ -63,14 +63,15 @@ SQLite uses to build the index. The recommendations leave room for them and for 
    openssl rand -hex 32
    ```
 
-3. Build and start the service:
+3. Download the images and start the service:
 
    ```sh
-   make up
+   docker compose pull
+   docker compose up -d --wait
    ```
 
    The first sync starts immediately and takes a few minutes. Until it finishes, lookups
-   return HTTP 503. Run `make logs` to follow it: it ends with the message `sync finished`.
+   return HTTP 503. Run `docker compose logs -f` to follow it: it ends with the message `sync finished`.
 
 4. Create the first API key. The owner key is only for managing keys, so give each
    application its own:
@@ -92,13 +93,16 @@ SQLite uses to build the index. The recommendations leave room for them and for 
    curl -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/ruc/20131312955
    ```
 
+To build the images yourself instead, clone the repository, create `.env` from `.env.example`
+and run `make up`.
+
 By default, the service only accepts connections from the same machine. To publish it, put
 it behind a reverse proxy with HTTPS. See how to
 [secure your deployment](SECURITY.md#secure-your-deployment).
 
 ## Configuration
 
-Set these variables in `.env`, then run `make up` to apply them. Only `API_ADMIN_KEY` is
+Set these variables in `.env`, then run `docker compose up -d` to apply them. Only `API_ADMIN_KEY` is
 required.
 
 | Variable | Default | Description |
@@ -108,6 +112,7 @@ required.
 | `SYNC_TIMEZONE` | `America/Lima` | IANA time zone of `SYNC_SCHEDULE` |
 | `SYNC_WORKERS` | `4` | Goroutines that parse the file, from 1 to 64 |
 | `DATABASE_URL` | `file:/data/padron.db` | SQLite file. In Docker, keep it in `/data`, which is the persistent volume. |
+| `IMAGE_VERSION` | `latest` | Version of the images, such as `0.1.0` |
 | `BIND_ADDRESS` | `127.0.0.1` | Host interface on which the ports are published |
 | `API_PORT` | `8080` | Host port of the API |
 | `COMPOSE_PROFILES` | | Set it to `mcp` to deploy the [MCP server](#mcp-server) too |
@@ -282,14 +287,14 @@ Runs on Node.js 22 or later, Bun and Deno. Build the package with
 
 ```sh
 bun install --frozen-lockfile
-bun run --filter padron-ruc-sunat build
+bun run --filter peru-ruc-lookup build
 cd sdks/typescript && bun pm pack
 ```
 
-Then, in your project, run `npm install <path>/padron-ruc-sunat-0.1.0.tgz`.
+Then, in your project, run `npm install <path>/peru-ruc-lookup-0.1.0.tgz`.
 
 ```ts
-import { Client, NotFoundError } from "padron-ruc-sunat";
+import { Client, NotFoundError } from "peru-ruc-lookup";
 
 const client = new Client(process.env.API_KEY ?? "", {
   baseUrl: "http://127.0.0.1:8080",
@@ -309,13 +314,13 @@ try {
 Requires Python 3.10 or later.
 
 ```sh
-pip install "padron-ruc-sunat @ git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git#subdirectory=sdks/python"
+pip install "peru-ruc-lookup @ git+https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git#subdirectory=sdks/python"
 ```
 
 ```python
 import os
 
-from padron_ruc_sunat import Client, NotFoundError
+from peru_ruc_lookup import Client, NotFoundError
 
 with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
     try:
@@ -332,7 +337,7 @@ with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
 Requires Go 1.25 or later.
 
 ```sh
-go get github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go@main
+go get github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go@main
 ```
 
 ```go
@@ -345,15 +350,15 @@ import (
 	"log"
 	"os"
 
-	padronruc "github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go"
+	peruruc "github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go"
 )
 
 func main() {
-	client := padronruc.NewClient(os.Getenv("API_KEY"),
-		padronruc.WithBaseURL("http://127.0.0.1:8080"))
+	client := peruruc.NewClient(os.Getenv("API_KEY"),
+		peruruc.WithBaseURL("http://127.0.0.1:8080"))
 
 	taxpayer, err := client.Lookup(context.Background(), "20131312955")
-	if errors.Is(err, padronruc.ErrNotFound) {
+	if errors.Is(err, peruruc.ErrNotFound) {
 		fmt.Println("The RUC is not in the registry.")
 		return
 	}
@@ -369,8 +374,8 @@ func main() {
 The optional [MCP](https://modelcontextprotocol.io) server gives AI assistants one tool,
 `lookup_ruc`, which looks up a taxpayer by RUC. It cannot search by name.
 
-To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run `make up`. It
-listens on `http://localhost:3000/mcp`.
+To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run
+`docker compose up -d`. It listens on `http://localhost:3000/mcp`.
 
 Give each assistant its own key with `read` scope. The server forwards the key to the API
 and does not store it. For example, with Claude Code:
@@ -382,17 +387,21 @@ claude mcp add --transport http ruc-lookup http://localhost:3000/mcp \
 
 If you publish the server under another host name, add that name to `MCP_ALLOWED_HOSTS`.
 
-To remove the server, clear `COMPOSE_PROFILES`, then run `make down` and `make up`. The
-data and the API keys are kept. `make up` alone does not stop a server that is running.
+To remove the server, run `docker compose down`, clear `COMPOSE_PROFILES` and run
+`docker compose up -d`. The data and the API keys are kept.
 
 ## Operation
 
 | Task | Command |
 | --- | --- |
-| Show the state of the services | `make ps` |
-| Follow the logs | `make logs` |
-| Stop the services and keep the data | `make down` |
-| Update to the latest version | `git pull`, then `make up` |
+| Show the state of the services | `docker compose ps` |
+| Follow the logs | `docker compose logs -f` |
+| Stop the services and keep the data | `docker compose down` |
+| Update to the latest version | `docker compose pull`, then `docker compose up -d` |
+
+**Choose a version.** The [releases](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/releases)
+list the changes of each version. To control when you update, set `IMAGE_VERSION` to one of
+them instead of `latest`.
 
 **Back up the API keys.** The registry can always be downloaded again, but the issued keys
 cannot be recovered. They are stored apart from the registry, as SHA-256 digests:
@@ -401,8 +410,8 @@ cannot be recovered. They are stored apart from the registry, as SHA-256 digests
 docker compose cp api:/data/padron.db.keys.db ./keys-backup.db
 ```
 
-**Rotate the owner key.** Change `API_ADMIN_KEY` in `.env` and run `make up`. The issued keys
-remain valid.
+**Rotate the owner key.** Change `API_ADMIN_KEY` in `.env` and run
+`docker compose up -d`. The issued keys remain valid.
 
 ## Performance
 
@@ -428,7 +437,7 @@ hardware, see [Benchmarks](CONTRIBUTING.md#benchmarks).
 
 | | Local SQLite | Turso Cloud |
 | --- | --- | --- |
-| Status | Supported | Not supported. Evaluated and [postponed](https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/issues/11). |
+| Status | Supported | Not supported. Evaluated and [postponed](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues/11). |
 | Where the data is | One file on your server | Managed cloud database, plus a local copy to calculate the daily changes |
 | Cost | No database fees, only the disk of your server | Billed by plan and rows written |
 

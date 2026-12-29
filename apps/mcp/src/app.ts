@@ -3,7 +3,7 @@ import {
   hostHeaderValidationResponse,
   McpServer,
 } from "@modelcontextprotocol/server";
-import { Client } from "padron-ruc-sunat";
+import { Client } from "peru-ruc-lookup";
 
 import { authenticate } from "./auth.ts";
 import type { Config } from "./config.ts";
@@ -11,7 +11,7 @@ import { registerLookup } from "./lookup.ts";
 
 /** Builds the MCP server of one request, whose tools use the key of that request. */
 function createServer(client: Client): McpServer {
-  const server = new McpServer({ name: "padron-ruc-sunat", version: "0.1.0" });
+  const server = new McpServer({ name: "peru-ruc-lookup", version: "0.1.0" });
   registerLookup(server, client);
   return server;
 }

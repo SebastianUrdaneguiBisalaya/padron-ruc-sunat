@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository.
 
 ## Project
 
-`padron-ruc-sunat` is an open source, self-hosted microservice to look up Peruvian taxpayers by RUC.
+`peru-ruc-lookup` is an open source, self-hosted microservice to look up Peruvian taxpayers by RUC.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
@@ -28,7 +28,7 @@ Current state: repository scaffold. The API only serves `GET /healthz`; the sync
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs |
 | `benchmarks` | Measured sync results (`.txt`), the source for the README tables |
-| `.github/workflows` | One release workflow per SDK; there is no CI, so run `make check` locally |
+| `.github/workflows` | Release workflows, for the Docker images and each SDK; there is no CI, so run `make check` locally |
 
 - Go: the root `go.mod` is the backend. `sdks/go` is its own module, so SDK users do not inherit backend dependencies. `go.work` joins them for local development.
 - TypeScript: Bun workspaces with one hoisted `node_modules` at the root. Versions live **only** in `workspaces.catalog` of the root `package.json`; every package refers to them as `"catalog:"`.
@@ -143,7 +143,7 @@ Python:
 
 Go:
 
-- Package `padronruc`. `NewClient` takes functional options; methods take a context first.
+- Package `peruruc`. `NewClient` takes functional options; methods take a context first.
 - Errors work with `errors.Is` and `errors.As`. The client is safe for concurrent use.
 - Exported identifiers have doc comments. Prefer zero dependencies.
 
@@ -161,14 +161,17 @@ Save results in `benchmarks/` as `.txt` tables with: date, hardware, rows, file 
 
 ## Releases
 
-Pushing a tag releases an SDK; ordinary pushes never publish.
+Pushing a tag releases the services or an SDK; ordinary pushes never publish.
 
-| SDK | Tag | Destination |
+| What | Tag | Destination |
 | --- | --- | --- |
+| API and MCP server | `vX.Y.Z` | Docker images on GitHub Container Registry, and a GitHub release |
 | TypeScript | `sdks/typescript/vX.Y.Z` | npm |
 | Python | `sdks/python/vX.Y.Z` | PyPI |
 | Go | `sdks/go/vX.Y.Z` (format required by Go) | Go module proxy |
 
 - npm and PyPI use **trusted publishing** (OIDC). Never add registry tokens to the repository.
 - The tag version must match the package manifest; the workflow checks it. For TypeScript, also update `VERSION` in `src/index.ts`.
+- The API and the MCP server share one version, because the MCP server depends on the API and they are deployed together. Before tagging, update it in `apps/mcp/package.json`, `apps/mcp/src/app.ts` and `openapi.yaml`; the workflow checks the three.
+- The image names, `ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-api` and `-mcp`, are public: do not rename them.
 - GitHub Actions are pinned to a commit SHA with the version in a comment.

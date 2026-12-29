@@ -220,7 +220,7 @@ function parseEvent(data: string): Sync {
 }
 
 /**
- * Client of a padron-ruc-sunat deployment.
+ * Client of a peru-ruc-lookup deployment.
  *
  * Every method fails with an APIError or one of its subclasses, or with a
  * NetworkError. If its `signal` is aborted, it fails with the reason of the signal.

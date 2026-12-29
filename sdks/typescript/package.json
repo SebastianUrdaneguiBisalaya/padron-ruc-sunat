@@ -1,7 +1,7 @@
 {
-  "name": "padron-ruc-sunat",
+  "name": "peru-ruc-lookup",
   "version": "0.1.0",
-  "description": "TypeScript SDK for the self-hosted padron-ruc-sunat API",
+  "description": "TypeScript SDK for the self-hosted peru-ruc-lookup API",
   "license": "MIT",
   "author": {
     "name": "Sebastian Marat Urdanegui Bisalaya",
@@ -9,7 +9,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git",
+    "url": "git+https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git",
     "directory": "sdks/typescript"
   },
   "type": "module",

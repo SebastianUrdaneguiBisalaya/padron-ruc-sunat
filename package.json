@@ -1,5 +1,5 @@
 {
-  "name": "padron-ruc-sunat-monorepo",
+  "name": "peru-ruc-lookup-monorepo",
   "private": true,
   "license": "MIT",
   "author": {
@@ -8,7 +8,7 @@
   },
   "repository": {
     "type": "git",
-    "url": "git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git"
+    "url": "git+https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git"
   },
   "type": "module",
   "packageManager": "bun@1.4.2",
