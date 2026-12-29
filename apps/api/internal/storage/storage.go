@@ -143,6 +143,13 @@ func (s *Store) Close() error {
 	return err
 }
 
+// HasData reports whether there is a complete padrón to look up.
+func (s *Store) HasData() bool {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	return s.live != nil
+}
+
 // Lookup returns ErrNoData before the first load and ErrNotFound for a missing RUC.
 func (s *Store) Lookup(ctx context.Context, ruc string) (padron.Taxpayer, error) {
 	s.mu.RLock()

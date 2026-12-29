@@ -1,0 +1,183 @@
+// Package sync downloads the padrón and loads it into the storage.
+package sync
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log/slog"
+	"os"
+	"sync"
+	"time"
+
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+)
+
+// defaultMinRows is the fewest valid rows a padrón can plausibly have. It had
+// 18.6 million in December 2026 and only grows.
+const defaultMinRows = 15_000_000
+
+var (
+	// ErrRunning means that another sync has not finished yet.
+	ErrRunning = errors.New("a sync is already running")
+	// ErrTooFewRows means that the new padrón was discarded for being too small.
+	ErrTooFewRows = errors.New("implausibly few rows")
+
+	errInterrupted = errors.New("interrupted by a restart")
+)
+
+// Store is where the padrón is loaded. Load must keep the previous data unless
+// source succeeds.
+type Store interface {
+	HasData() bool
+	Load(ctx context.Context, source func(yield func(padron.Taxpayer) error) error) error
+}
+
+// Downloader writes the padrón zip to path, or returns download.ErrUnchanged.
+type Downloader interface {
+	Download(ctx context.Context, path string, known download.Version) (download.Version, error)
+}
+
+// Job runs syncs, one at a time.
+type Job struct {
+	store      Store
+	downloader Downloader
+	workers    int
+	minRows    int
+	zipPath    string
+	statePath  string
+
+	running sync.Mutex
+
+	mu    sync.Mutex // guards saved
+	saved savedState
+}
+
+// New returns a Job that parses with the given number of workers. It keeps the
+// downloaded zip and the state of the last sync next to databasePath, and
+// recovers from a sync that a restart interrupted.
+func New(store Store, downloader Downloader, databasePath string, workers int) (*Job, error) {
+	j := &Job{
+		store:      store,
+		downloader: downloader,
+		workers:    workers,
+		minRows:    defaultMinRows,
+		zipPath:    databasePath + ".zip",
+		statePath:  databasePath + ".sync.json",
+	}
+	for _, leftover := range []string{j.zipPath, j.zipPath + ".part"} {
+		if err := os.Remove(leftover); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return nil, fmt.Errorf("remove interrupted download: %w", err)
+		}
+	}
+
+	saved, err := readState(j.statePath)
+	if err != nil {
+		// Losing the state only costs a download, so it must not stop the API.
+		slog.Warn("sync state ignored", "error", err)
+	}
+	j.saved = saved
+	if saved.Last != nil && saved.Last.Status == StatusRunning {
+		last := *saved.Last
+		last.finish(StatusFailed, errInterrupted)
+		j.save(last, saved.Version)
+	}
+	return j, nil
+}
+
+// Last returns the state of the current or most recent sync, and false when
+// there has been none.
+func (j *Job) Last() (State, bool) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	if j.saved.Last == nil {
+		return State{}, false
+	}
+	return *j.saved.Last, true
+}
+
+// Run does a whole sync and waits for it. It returns ErrRunning, and changes
+// nothing, while another one is running. A padrón that has not changed since the
+// last successful sync is not an error. On failure the previous data stays.
+func (j *Job) Run(ctx context.Context) error {
+	if !j.running.TryLock() {
+		return ErrRunning
+	}
+	defer j.running.Unlock()
+
+	j.mu.Lock()
+	version := j.saved.Version
+	j.mu.Unlock()
+
+	state := State{Status: StatusRunning, StartedAt: time.Now().UTC()}
+	j.save(state, version)
+	slog.InfoContext(ctx, "sync started")
+
+	newVersion, report, err := j.sync(ctx, version)
+	state.RowsRejected = report.Invalid
+	switch {
+	case errors.Is(err, download.ErrUnchanged):
+		err = nil
+		state.finish(StatusUnchanged, nil)
+	case err != nil:
+		state.finish(StatusFailed, err)
+	default:
+		version = newVersion
+		state.RowsLoaded = report.Rows - report.Invalid
+		state.finish(StatusSucceeded, nil)
+	}
+	j.save(state, version)
+
+	if err != nil {
+		return fmt.Errorf("sync padrón: %w", err)
+	}
+	slog.InfoContext(ctx, "sync finished", "status", state.Status, "rows_loaded", state.RowsLoaded,
+		"rows_rejected", state.RowsRejected, "duration", state.FinishedAt.Sub(state.StartedAt))
+	return nil
+}
+
+func (j *Job) sync(ctx context.Context, known download.Version) (download.Version, padron.Report, error) {
+	var report padron.Report
+	if !j.store.HasData() {
+		// The database is gone, so an unchanged file must be loaded again.
+		known = download.Version{}
+	}
+	version, err := j.downloader.Download(ctx, j.zipPath, known)
+	if err != nil {
+		return version, report, err
+	}
+	defer func() {
+		if err := os.Remove(j.zipPath); err != nil {
+			slog.WarnContext(ctx, "padrón zip not removed", "error", err)
+		}
+	}()
+
+	err = j.store.Load(ctx, func(yield func(padron.Taxpayer) error) error {
+		var err error
+		if report, err = padron.ParseZip(ctx, j.zipPath, j.workers, yield); err != nil {
+			return err
+		}
+		if valid := report.Rows - report.Invalid; valid < j.minRows {
+			return fmt.Errorf("%w: got %d, expected at least %d", ErrTooFewRows, valid, j.minRows)
+		}
+		return nil
+	})
+	if report.Invalid > 0 {
+		slog.WarnContext(ctx, "padrón rows rejected", "count", report.Invalid,
+			"first", fmt.Sprint(report.Errors[:min(len(report.Errors), 5)]))
+	}
+	return version, report, err
+}
+
+// save keeps the state in memory and on disk. A failure to write it does not
+// affect the data, so it is only logged.
+func (j *Job) save(last State, version download.Version) {
+	saved := savedState{Last: &last, Version: version}
+	j.mu.Lock()
+	j.saved = saved
+	j.mu.Unlock()
+	if err := writeState(j.statePath, saved); err != nil {
+		slog.Error("sync state not saved", "error", err)
+	}
+}
