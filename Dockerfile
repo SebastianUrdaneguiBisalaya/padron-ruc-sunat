@@ -16,6 +16,8 @@ FROM gcr.io/distroless/static-debian12:nonroot AS api
 COPY --from=api-build /out/api /api
 COPY --from=api-build --chown=nonroot:nonroot /out/data /data
 VOLUME /data
+# Without Docker Compose, the default path would be outside the volume.
+ENV DATABASE_URL=file:/data/padron.db
 # Building the RUC index spills hundreds of MB to temporary files. Keep them on
 # the volume: Docker Compose mounts /tmp in memory.
 ENV SQLITE_TMPDIR=/data

@@ -382,6 +382,9 @@ claude mcp add --transport http ruc-lookup http://localhost:3000/mcp \
 
 If you publish the server under another host name, add that name to `MCP_ALLOWED_HOSTS`.
 
+To remove the server, clear `COMPOSE_PROFILES`, then run `make down` and `make up`. The
+data and the API keys are kept. `make up` alone does not stop a server that is running.
+
 ## Operation
 
 | Task | Command |
