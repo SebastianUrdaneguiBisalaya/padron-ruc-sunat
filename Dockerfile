@@ -16,6 +16,9 @@ FROM gcr.io/distroless/static-debian12:nonroot AS api
 COPY --from=api-build /out/api /api
 COPY --from=api-build --chown=nonroot:nonroot /out/data /data
 VOLUME /data
+# Building the RUC index spills hundreds of MB to temporary files. Keep them on
+# the volume: Docker Compose mounts /tmp in memory.
+ENV SQLITE_TMPDIR=/data
 EXPOSE 8080
 HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/api", "healthcheck"]
 ENTRYPOINT ["/api"]
