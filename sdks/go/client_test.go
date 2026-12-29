@@ -70,3 +70,31 @@ func TestCreateFailures(t *testing.T) {
 		}
 	}
 }
+
+func TestLookup(t *testing.T) {
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != "GET" || r.Header.Get("Authorization") != "Bearer reader" {
+			t.Error("incorrect request")
+		}
+		switch r.URL.Path {
+		case "/v1/ruc/00123456789":
+			io.WriteString(w, `{"ruc":"00123456789","name":"CAFÉ PEÑA & LUNA","status":"ACTIVO","condition":"HABIDO","ubigeo":"010101","street_type":"AV.","street_name":"LAS NUBES","zone_code":null,"zone_type":null,"number":"S/N","interior":null,"lot":null,"apartment":null,"block":null,"kilometer":null,"extra":true}`)
+		case "/v1/ruc/11111111111":
+			io.WriteString(w, `{"ruc":"11111111111","name":"Demo","status":"ACTIVO"}`)
+		default:
+			w.WriteHeader(404)
+			io.WriteString(w, `{"code":"ruc_not_found","message":"RUC not found."}`)
+		}
+	}))
+	defer server.Close()
+	client := NewClient("reader", WithBaseURL(server.URL))
+	row, err := client.Lookup(t.Context(), "00123456789")
+	if err != nil || row.StreetName == nil || *row.StreetName != "LAS NUBES" || row.Lot != nil {
+		t.Fatalf("lookup: %+v %v", row, err)
+	}
+	for ruc, status := range map[string]int{"11111111111": 200, "99999999999": 404} {
+		if _, err := client.Lookup(t.Context(), ruc); !errors.Is(err, &APIError{status}) {
+			t.Errorf("lookup %s: %v", ruc, err)
+		}
+	}
+}

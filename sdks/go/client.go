@@ -38,7 +38,7 @@ type CreatedKey struct {
 	Secret string `json:"secret"`
 }
 
-// Client manages keys and is safe for concurrent use.
+// Client looks up taxpayers and manages keys and is safe for concurrent use.
 type Client struct {
 	base, token string
 	timeout     time.Duration
@@ -59,7 +59,7 @@ func WithTimeout(d time.Duration) Option { return func(c *Client) { c.timeout = 
 // WithHTTPClient supplies the HTTP transport and client settings.
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
-// NewClient configures owner authentication.
+// NewClient configures bearer authentication.
 func NewClient(token string, opts ...Option) *Client {
 	c := &Client{"http://127.0.0.1:8080", token, 10 * time.Second, &http.Client{}}
 	for _, opt := range opts {
@@ -94,6 +94,55 @@ func validID(id string) bool {
 }
 func (k Key) valid() bool {
 	return validID(k.ID) && k.Name != "" && (k.Scope == Read || k.Scope == Write)
+}
+
+// Taxpayer is a registry entry. Missing address and condition values are nil.
+type Taxpayer struct {
+	RUC        string  `json:"ruc"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	Condition  *string `json:"condition"`
+	Ubigeo     *string `json:"ubigeo"`
+	StreetType *string `json:"street_type"`
+	StreetName *string `json:"street_name"`
+	ZoneCode   *string `json:"zone_code"`
+	ZoneType   *string `json:"zone_type"`
+	Number     *string `json:"number"`
+	Interior   *string `json:"interior"`
+	Lot        *string `json:"lot"`
+	Apartment  *string `json:"apartment"`
+	Block      *string `json:"block"`
+	Kilometer  *string `json:"kilometer"`
+}
+
+// Lookup returns the taxpayer registered under an eleven-digit RUC.
+func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
+	if len(ruc) != 11 || strings.Trim(ruc, "0123456789") != "" {
+		return Taxpayer{}, errors.New("invalid RUC")
+	}
+	var data json.RawMessage
+	if err := c.do(ctx, "GET", "/v1/ruc/"+ruc, nil, 200, &data); err != nil {
+		return Taxpayer{}, err
+	}
+	var taxpayer Taxpayer
+	if json.Unmarshal(data, &taxpayer) != nil || taxpayer.RUC != ruc || taxpayer.Name == "" || taxpayer.Status == "" {
+		return Taxpayer{}, &APIError{200}
+	}
+	// A missing property is invalid even when its value may be null.
+	var fields map[string]json.RawMessage
+	if err := json.Unmarshal(data, &fields); err != nil {
+		return Taxpayer{}, &APIError{200}
+	}
+	for _, field := range []string{
+		"ruc", "name", "status", "condition", "ubigeo", "street_type", "street_name",
+		"zone_code", "zone_type",
+		"number", "interior", "lot", "apartment", "block", "kilometer",
+	} {
+		if fields[field] == nil {
+			return Taxpayer{}, &APIError{200}
+		}
+	}
+	return taxpayer, nil
 }
 
 // CreateKey returns the secret once. It never retries the POST.

@@ -1,5 +1,49 @@
 import { z } from "zod";
 
+const rucSchema = z.string().regex(/^[0-9]{11}$/);
+const taxpayerSchema = z
+  .object({
+    ruc: rucSchema,
+    name: z.string().min(1),
+    status: z.string().min(1),
+    condition: z.string().nullable(),
+    ubigeo: z.string().nullable(),
+    street_type: z.string().nullable(),
+    street_name: z.string().nullable(),
+    zone_code: z.string().nullable(),
+    zone_type: z.string().nullable(),
+    number: z.string().nullable(),
+    interior: z.string().nullable(),
+    lot: z.string().nullable(),
+    apartment: z.string().nullable(),
+    block: z.string().nullable(),
+    kilometer: z.string().nullable(),
+  })
+  .transform(({ street_type, street_name, zone_code, zone_type, ...rest }) => ({
+    ...rest,
+    streetType: street_type,
+    streetName: street_name,
+    zoneCode: zone_code,
+    zoneType: zone_type,
+  }));
+export interface Taxpayer {
+  ruc: string;
+  name: string;
+  status: string;
+  condition: string | null;
+  ubigeo: string | null;
+  streetType: string | null;
+  streetName: string | null;
+  zoneCode: string | null;
+  zoneType: string | null;
+  number: string | null;
+  interior: string | null;
+  lot: string | null;
+  apartment: string | null;
+  block: string | null;
+  kilometer: string | null;
+}
+
 const idSchema = z.string().regex(/^[0-9a-f]{32}$/);
 const keySchema = z.object({
   id: idSchema,
@@ -50,6 +94,13 @@ export class Client {
     private readonly apiKey: string,
     private readonly options: ClientOptions = {},
   ) {}
+  async lookup(ruc: string, signal?: AbortSignal): Promise<Taxpayer> {
+    if (!rucSchema.safeParse(ruc).success) throw new TypeError("Invalid RUC");
+    const data = await this.request("GET", "/v1/ruc/" + ruc, 200, signal);
+    const result = taxpayerSchema.safeParse(data);
+    if (!result.success || result.data.ruc !== ruc) throw new APIError(200);
+    return result.data;
+  }
   async createKey(name: string, scope: Scope, signal?: AbortSignal): Promise<CreatedKey> {
     const data = await this.request(
       "POST",

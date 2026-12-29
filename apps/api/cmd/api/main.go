@@ -96,7 +96,7 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 
 	server := &http.Server{
 		Addr:              listener.Addr().String(),
-		Handler:           httpapi.NewRouter(keyStore),
+		Handler:           httpapi.NewRouter(keyStore, store),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
