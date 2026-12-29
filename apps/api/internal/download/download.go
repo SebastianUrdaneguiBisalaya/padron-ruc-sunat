@@ -149,7 +149,7 @@ func (d *Downloader) attempt(ctx context.Context, part *partial, known Version, 
 	if err := d.fetch(ctx, part, known, report); err != nil {
 		return err
 	}
-	if err := verify(ctx, part.path, report); err != nil {
+	if err := Verify(ctx, part.path, report); err != nil {
 		part.discard()
 		return fmt.Errorf("verify zip: %w", err)
 	}
@@ -253,8 +253,8 @@ func save(path string, r io.Reader, offset int64) (written int64, err error) {
 	return io.Copy(file, r)
 }
 
-// verify reads the whole zip, which checks the CRC of its content.
-func verify(ctx context.Context, path string, report func(Progress)) error {
+// Verify reads the whole zip, which checks the CRC of its content.
+func Verify(ctx context.Context, path string, report func(Progress)) error {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return err
