@@ -276,22 +276,17 @@ The three SDKs offer the same operations: look up a RUC, start and follow syncs,
 keys. They validate the RUC before sending it, use typed errors, and retry temporary
 failures of requests that are safe to repeat.
 
-The SDKs are not published in the package registries yet. Until then, install them from this
-repository. The examples read the key from `API_KEY` and use the default address,
+The examples read the key from `API_KEY` and use the default address,
 `http://127.0.0.1:8080`.
 
 ### TypeScript
 
-Runs on Node.js 22 or later, Bun and Deno. Build the package with
-[Bun](https://bun.sh), from the root of this repository:
+Runs on Node.js 22 or later, Bun and Deno. See the
+[TypeScript SDK guide](sdks/typescript/README.md).
 
 ```sh
-bun install --frozen-lockfile
-bun run --filter peru-ruc-lookup build
-cd sdks/typescript && bun pm pack
+npm install peru-ruc-lookup
 ```
-
-Then, in your project, run `npm install <path>/peru-ruc-lookup-0.1.0.tgz`.
 
 ```ts
 import { Client, NotFoundError } from "peru-ruc-lookup";
@@ -311,10 +306,10 @@ try {
 
 ### Python
 
-Requires Python 3.10 or later.
+Requires Python 3.10 or later. See the [Python SDK guide](sdks/python/README.md).
 
 ```sh
-pip install "peru-ruc-lookup @ git+https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git#subdirectory=sdks/python"
+pip install peru-ruc-lookup
 ```
 
 ```python
@@ -334,10 +329,10 @@ with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
 
 ### Go
 
-Requires Go 1.25 or later.
+Requires Go 1.25 or later. See the [Go SDK guide](sdks/go/README.md).
 
 ```sh
-go get github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go@main
+go get github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go
 ```
 
 ```go

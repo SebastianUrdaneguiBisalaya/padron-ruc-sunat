@@ -1,0 +1,159 @@
+# Peruvian RUC Lookup: Python SDK
+
+Typed client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup),
+a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
+identification number, in the registry published by SUNAT.
+
+- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Synchronous and `asyncio` clients with the same operations.
+- Validated responses, typed errors, and automatic retries when they are safe.
+- Fully typed, for Python 3.10 or later.
+
+The SDK connects to your own deployment. To create one, follow the
+[installation guide](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#installation).
+
+## Installation
+
+```sh
+pip install peru-ruc-lookup
+```
+
+With uv, use `uv add peru-ruc-lookup`. The package is imported as `peru_ruc_lookup`.
+
+## Quick start
+
+```python
+import os
+
+from peru_ruc_lookup import Client, NotFoundError
+
+with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
+    try:
+        taxpayer = client.lookup("20131312955")
+        print(taxpayer.name, taxpayer.status, taxpayer.condition)
+    except NotFoundError:
+        print("The RUC is not in the registry.")
+```
+
+`AsyncClient` offers the same operations for `asyncio`:
+
+```python
+import asyncio
+import os
+
+from peru_ruc_lookup import AsyncClient
+
+
+async def main() -> None:
+    async with AsyncClient(os.environ["API_KEY"]) as client:
+        taxpayer = await client.lookup("20131312955")
+        print(taxpayer.name)
+
+
+asyncio.run(main())
+```
+
+Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when you finish.
+
+## Operations
+
+| Method | Scope | Result |
+| --- | --- | --- |
+| `lookup(ruc)` | `read` | The taxpayer |
+| `latest_sync()` | `read` | The state of the running or most recent sync |
+| `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
+| `start_sync()` | `write` | The state of the sync that was started in the background |
+| `create_key(name, scope)` | Owner key | The new key, with its `secret` |
+| `list_keys()` | Owner key | The active keys, without their secrets |
+| `revoke_key(key_id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
+
+The `write` scope includes `read`. The owner key is the `API_ADMIN_KEY` of the deployment,
+and can use every operation.
+
+### Taxpayer
+
+Every value is text, exactly as SUNAT publishes it. `ruc`, `name` and `status` always have a
+value. The other fields are `None` when the registry has none: `condition`, `ubigeo`,
+`street_type`, `street_name`, `zone_code`, `zone_type`, `number`, `interior`, `lot`,
+`apartment`, `block` and `kilometer`.
+
+Results are [Pydantic](https://docs.pydantic.dev) models: `taxpayer.model_dump()` returns a
+dictionary. Pass the RUC as a string to keep its leading zeros.
+
+### Follow a sync
+
+```python
+client.start_sync()
+
+for sync in client.watch_sync():
+    if sync.progress:
+        print(sync.progress.stage, sync.progress.percent)
+    else:
+        print(sync.status)
+```
+
+`watch_sync` reconnects if the connection is cut, and gives up after five failures in a row. If
+no sync is running, it yields only the most recent one. With `AsyncClient`, use `async for`.
+
+### Manage keys
+
+```python
+with Client(os.environ["API_ADMIN_KEY"]) as admin:
+    key = admin.create_key("billing", "read")
+    print(key.id, key.secret)  # The secret cannot be retrieved again.
+
+    admin.revoke_key(key.id)
+```
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
+| `NotFoundError` | The RUC is not in the registry, or no sync has run yet |
+| `UnauthorizedError` | The key is missing, unknown or revoked |
+| `ForbiddenError` | The key does not have the required scope |
+| `APIError` | Any other unexpected response |
+| `NetworkError` | The service could not be reached or did not answer in time. See `__cause__`. |
+
+`NotFoundError`, `UnauthorizedError` and `ForbiddenError` extend `APIError`, which has the HTTP
+`status`, and the `code` and `message` of the service. Use `code` to tell errors apart, because
+messages may change:
+
+```python
+from peru_ruc_lookup import APIError
+
+try:
+    client.start_sync()
+except APIError as error:
+    if error.code != "sync_running":
+        raise
+    print("A sync is already running.")
+```
+
+## Configuration
+
+| Argument | Default | Description |
+| --- | --- | --- |
+| `base_url` | `http://127.0.0.1:8080` | Address of the deployment |
+| `timeout` | `10` | Timeout of each attempt, in seconds. In `watch_sync`, of the wait for each state. |
+| `http_client` | A new client | Your own `httpx.Client` or `httpx.AsyncClient`, for example to use a proxy. The SDK does not close it. |
+
+Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
+The SDK waits longer after each attempt and respects `Retry-After`. `start_sync` and
+`create_key` are never repeated.
+
+The SDK does not log. It does not read environment variables, including those that configure
+proxies: to use a proxy, pass your own `http_client`.
+
+## Links
+
+- [Service documentation](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#readme)
+- [Report a problem](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues)
+- [Report a vulnerability](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/SECURITY.md)
+
+This project is not affiliated with or endorsed by SUNAT.
+
+## License
+
+[MIT](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/LICENSE)

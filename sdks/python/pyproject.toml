@@ -6,6 +6,7 @@ build-backend = "hatchling.build"
 name = "peru-ruc-lookup"
 version = "0.1.0"
 description = "Python SDK for the self-hosted peru-ruc-lookup API"
+readme = "README.md"
 license = "MIT"
 license-files = ["LICENSE"]
 authors = [{ name = "Sebastian Marat Urdanegui Bisalaya" }]

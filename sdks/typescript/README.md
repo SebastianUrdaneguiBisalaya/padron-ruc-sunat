@@ -1,0 +1,147 @@
+# Peruvian RUC Lookup: TypeScript SDK
+
+Typed client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup),
+a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
+identification number, in the registry published by SUNAT.
+
+- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Validated responses, typed errors, and automatic retries when they are safe.
+- ESM only, for Node.js 22 or later, Bun and Deno.
+
+The SDK connects to your own deployment. To create one, follow the
+[installation guide](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#installation).
+
+## Installation
+
+```sh
+npm install peru-ruc-lookup
+```
+
+With other tools, use `bun add peru-ruc-lookup`, `pnpm add peru-ruc-lookup` or
+`deno add npm:peru-ruc-lookup`.
+
+## Quick start
+
+```ts
+import { Client, NotFoundError } from "peru-ruc-lookup";
+
+const client = new Client(process.env.API_KEY ?? "", {
+  baseUrl: "http://127.0.0.1:8080",
+});
+
+try {
+  const taxpayer = await client.lookup("20131312955");
+  console.log(taxpayer.name, taxpayer.status, taxpayer.condition);
+} catch (error) {
+  if (!(error instanceof NotFoundError)) throw error;
+  console.log("The RUC is not in the registry.");
+}
+```
+
+Use the client only on a server. In a browser, anyone could copy the API key.
+
+## Operations
+
+| Method | Scope | Result |
+| --- | --- | --- |
+| `lookup(ruc)` | `read` | The taxpayer |
+| `latestSync()` | `read` | The state of the running or most recent sync |
+| `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
+| `startSync()` | `write` | The state of the sync that was started in the background |
+| `createKey(name, scope)` | Owner key | The new key, with its `secret` |
+| `listKeys()` | Owner key | The active keys, without their secrets |
+| `revokeKey(id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
+
+The `write` scope includes `read`. The owner key is the `API_ADMIN_KEY` of the deployment,
+and can use every operation.
+
+### Taxpayer
+
+Every value is text, exactly as SUNAT publishes it. `ruc`, `name` and `status` always have a
+value. The other fields are `null` when the registry has none: `condition`, `ubigeo`,
+`streetType`, `streetName`, `zoneCode`, `zoneType`, `number`, `interior`, `lot`,
+`apartment`, `block` and `kilometer`.
+
+Pass the RUC as a string to keep its leading zeros.
+
+### Follow a sync
+
+```ts
+await client.startSync();
+
+for await (const sync of client.watchSync()) {
+  console.log(sync.status, sync.progress?.stage, sync.progress?.percent);
+}
+```
+
+`watchSync` reconnects if the connection is cut, and gives up after five failures in a row. If
+no sync is running, it yields only the most recent one.
+
+### Manage keys
+
+```ts
+const admin = new Client(process.env.API_ADMIN_KEY ?? "");
+
+const key = await admin.createKey("billing", "read");
+console.log(key.id, key.secret); // The secret cannot be retrieved again.
+
+await admin.revokeKey(key.id);
+```
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
+| `NotFoundError` | The RUC is not in the registry, or no sync has run yet |
+| `UnauthorizedError` | The key is missing, unknown or revoked |
+| `ForbiddenError` | The key does not have the required scope |
+| `APIError` | Any other unexpected response |
+| `NetworkError` | The service could not be reached or did not answer in time. See `cause`. |
+
+`NotFoundError`, `UnauthorizedError` and `ForbiddenError` extend `APIError`, which has the HTTP
+`status` and the `code` of the service. Use `code` to tell errors apart, because messages may
+change:
+
+```ts
+import { APIError } from "peru-ruc-lookup";
+
+try {
+  await client.startSync();
+} catch (error) {
+  if (!(error instanceof APIError && error.code === "sync_running")) throw error;
+  console.log("A sync is already running.");
+}
+```
+
+## Configuration
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `baseUrl` | `http://127.0.0.1:8080` | Address of the deployment |
+| `timeoutMs` | `10000` | Limit of each attempt, in milliseconds. In `watchSync`, of the wait for each state. |
+| `fetch` | The global `fetch` | Replacement for `fetch`, for example to use a proxy |
+
+Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
+The SDK waits longer after each attempt and respects `Retry-After`. `startSync` and
+`createKey` are never repeated.
+
+Every method accepts an `AbortSignal` as its last argument:
+
+```ts
+const taxpayer = await client.lookup("20131312955", AbortSignal.timeout(3000));
+```
+
+The SDK does not log, and does not read environment variables on its own.
+
+## Links
+
+- [Service documentation](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#readme)
+- [Report a problem](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues)
+- [Report a vulnerability](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/SECURITY.md)
+
+This project is not affiliated with or endorsed by SUNAT.
+
+## License
+
+[MIT](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/LICENSE)

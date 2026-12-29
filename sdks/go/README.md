@@ -1,0 +1,166 @@
+# Peruvian RUC Lookup: Go SDK
+
+Client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup),
+a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
+identification number, in the registry published by SUNAT.
+
+- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Validated responses, errors for `errors.Is` and `errors.As`, and automatic retries when they
+  are safe.
+- No dependencies outside the standard library. Safe for concurrent use.
+- Requires Go 1.25 or later.
+
+The SDK connects to your own deployment. To create one, follow the
+[installation guide](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#installation).
+
+## Installation
+
+```sh
+go get github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go
+```
+
+## Quick start
+
+```go
+package main
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"log"
+	"os"
+
+	peruruc "github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go"
+)
+
+func main() {
+	client := peruruc.NewClient(os.Getenv("API_KEY"),
+		peruruc.WithBaseURL("http://127.0.0.1:8080"))
+
+	taxpayer, err := client.Lookup(context.Background(), "20131312955")
+	if errors.Is(err, peruruc.ErrNotFound) {
+		fmt.Println("The RUC is not in the registry.")
+		return
+	}
+	if err != nil {
+		log.Fatal(err)
+	}
+	fmt.Println(taxpayer.Name, taxpayer.Status)
+	if taxpayer.Condition != nil {
+		fmt.Println(*taxpayer.Condition)
+	}
+}
+```
+
+Create one client and share it. The [package reference](https://pkg.go.dev/github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go)
+documents every type and method.
+
+## Operations
+
+Every method takes a `context.Context` first.
+
+| Method | Scope | Result |
+| --- | --- | --- |
+| `Lookup(ctx, ruc)` | `Read` | The taxpayer |
+| `LatestSync(ctx)` | `Read` | The state of the running or most recent sync |
+| `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
+| `StartSync(ctx)` | `Write` | The state of the sync that was started in the background |
+| `CreateKey(ctx, name, scope)` | Owner key | The new key, with its `Secret` |
+| `ListKeys(ctx)` | Owner key | The active keys, without their secrets |
+| `RevokeKey(ctx, id)` | Owner key | Only an error. It does not fail if the key no longer exists. |
+
+The `Write` scope includes `Read`. The owner key is the `API_ADMIN_KEY` of the deployment, and
+can use every operation.
+
+### Taxpayer
+
+Every value is text, exactly as SUNAT publishes it. `RUC`, `Name` and `Status` always have a
+value. The other fields are pointers, and are `nil` when the registry has no value:
+`Condition`, `Ubigeo`, `StreetType`, `StreetName`, `ZoneCode`, `ZoneType`, `Number`,
+`Interior`, `Lot`, `Apartment`, `Block` and `Kilometer`.
+
+### Follow a sync
+
+```go
+if _, err := client.StartSync(ctx); err != nil {
+	return err
+}
+for sync, err := range client.WatchSync(ctx) {
+	if err != nil {
+		return err
+	}
+	fmt.Println(sync.Status)
+	if sync.Progress != nil {
+		fmt.Println(sync.Progress.Stage, sync.Progress.RowsLoaded)
+	}
+}
+```
+
+`WatchSync` reconnects if the connection is cut, and gives up after five failures in a row. If
+no sync is running, it yields only the most recent one.
+
+### Manage keys
+
+```go
+admin := peruruc.NewClient(os.Getenv("API_ADMIN_KEY"))
+
+key, err := admin.CreateKey(ctx, "billing", peruruc.Read)
+if err != nil {
+	return err
+}
+fmt.Println(key.ID, key.Secret) // The secret cannot be retrieved again.
+
+return admin.RevokeKey(ctx, key.ID)
+```
+
+## Errors
+
+| Error | Cause |
+| --- | --- |
+| `ErrInvalidRUC` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
+| `ErrNotFound` | The RUC is not in the registry, or no sync has run yet |
+| `ErrUnauthorized` | The key is missing, unknown or revoked |
+| `ErrForbidden` | The key does not have the required scope |
+| `*APIError` | Any unexpected response, including those that match the errors above |
+| `*NetworkError` | The service could not be reached or did not answer in time. It wraps the cause. |
+
+Compare the first four with `errors.Is`. For the details of a response, use `errors.As` with
+`*APIError`, which has the HTTP `Status`, and the `Code` and `Message` of the service. Use
+`Code` to tell errors apart, because messages may change:
+
+```go
+_, err := client.StartSync(ctx)
+var apiErr *peruruc.APIError
+if errors.As(err, &apiErr) && apiErr.Code == "sync_running" {
+	fmt.Println("A sync is already running.")
+	return nil
+}
+return err
+```
+
+If the context ends, the methods return its error.
+
+## Configuration
+
+| Option | Default | Description |
+| --- | --- | --- |
+| `WithBaseURL` | `http://127.0.0.1:8080` | Address of the deployment |
+| `WithTimeout` | 10 seconds | Limit of each attempt. In `WatchSync`, of the wait for each state. |
+| `WithHTTPClient` | A new client | Your own `*http.Client`, for example to change the transport. Redirects are always disabled. |
+
+Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
+The SDK waits longer after each attempt and respects `Retry-After`. `StartSync` and
+`CreateKey` are never repeated.
+
+## Links
+
+- [Service documentation](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup#readme)
+- [Report a problem](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues)
+- [Report a vulnerability](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/SECURITY.md)
+
+This project is not affiliated with or endorsed by SUNAT.
+
+## License
+
+[MIT](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/blob/main/LICENSE)
