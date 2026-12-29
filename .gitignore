@@ -35,6 +35,8 @@ coverage/
 /data/
 *.db
 *.db.loading/
+*.db.sync.json*
+*.db.zip*
 *.db-shm
 *.db-wal
 *.db-journal

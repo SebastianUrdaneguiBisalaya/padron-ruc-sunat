@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net"
 	"net/http"
 	"os"
 	"os/signal"
@@ -16,10 +17,15 @@ import (
 	"time"
 
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/httpapi"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/keys"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/sync"
 )
+
+// Docker sends SIGKILL ten seconds after SIGTERM.
+const shutdownTimeout = 8 * time.Second
 
 func main() {
 	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)))
@@ -45,10 +51,33 @@ func run(args []string) error {
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
-	return serve(ctx, cfg)
+	done := make(chan error, 1)
+	go func() { done <- serve(ctx, cfg) }()
+	select {
+	case err := <-done:
+		return err
+	case <-ctx.Done():
+	}
+	// Bound the entire process shutdown, including sync and storage cleanup.
+	select {
+	case err := <-done:
+		return err
+	case <-time.After(shutdownTimeout):
+		return fmt.Errorf("API shutdown exceeded %s", shutdownTimeout)
+	}
 }
 
 func serve(ctx context.Context, cfg config.Config) error {
+	var lc net.ListenConfig
+	listener, err := lc.Listen(ctx, "tcp", fmt.Sprintf(":%d", cfg.Port))
+	if err != nil {
+		return fmt.Errorf("listen: %w", err)
+	}
+	defer listener.Close()
+	return serveOn(ctx, cfg, listener, download.New(download.SourceURL))
+}
+
+func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, downloader sync.Downloader) error {
 	store, err := storage.Open(ctx, cfg.DatabasePath)
 	if err != nil {
 		return fmt.Errorf("open storage: %w", err)
@@ -60,8 +89,13 @@ func serve(ctx context.Context, cfg config.Config) error {
 	}
 	defer keyStore.Close()
 
+	job, err := sync.New(store, downloader, cfg.DatabasePath, cfg.SyncWorkers)
+	if err != nil {
+		return fmt.Errorf("create sync job: %w", err)
+	}
+
 	server := &http.Server{
-		Addr:              fmt.Sprintf(":%d", cfg.Port),
+		Addr:              listener.Addr().String(),
 		Handler:           httpapi.NewRouter(keyStore),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
@@ -69,24 +103,36 @@ func serve(ctx context.Context, cfg config.Config) error {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	syncCtx, cancelSync := context.WithCancel(ctx)
+	syncDone := make(chan struct{})
+	go func() {
+		defer close(syncDone)
+		sync.Schedule(syncCtx, cfg.SyncSchedule, cfg.SyncTimezone, store.HasData(), job.Run)
+	}()
+	defer func() {
+		cancelSync()
+		<-syncDone
+	}()
+
 	serveErr := make(chan error, 1)
-	go func() { serveErr <- server.ListenAndServe() }()
+	go func() { serveErr <- server.Serve(listener) }()
 	slog.Info("api starting", "addr", server.Addr)
 
 	select {
 	case err := <-serveErr:
-		return fmt.Errorf("listen: %w", err)
+		return fmt.Errorf("serve: %w", err)
 	case <-ctx.Done():
 	}
 
-	// Docker sends SIGKILL 10 seconds after SIGTERM, so finish before that.
-	shutdownCtx, cancel := context.WithTimeout(context.Background(), 8*time.Second)
+	shutdownCtx, cancel := context.WithTimeout(context.Background(), shutdownTimeout)
 	defer cancel()
-	if err := server.Shutdown(shutdownCtx); err != nil {
+	err = server.Shutdown(shutdownCtx)
+	serveResult := <-serveErr
+	if err != nil {
 		return fmt.Errorf("shutdown: %w", err)
 	}
-	if err := <-serveErr; !errors.Is(err, http.ErrServerClosed) {
-		return fmt.Errorf("serve: %w", err)
+	if !errors.Is(serveResult, http.ErrServerClosed) {
+		return fmt.Errorf("serve: %w", serveResult)
 	}
 	return nil
 }
