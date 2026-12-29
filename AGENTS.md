@@ -8,7 +8,7 @@ Instructions for coding agents working in this repository.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
-Current state: repository scaffold. The API only serves `GET /healthz`; the sync, the lookup endpoint, the MCP tools and the SDK clients are not implemented yet.
+Current state: version 0.1.0 of everything is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers the `lookup_ruc` tool; and the three SDKs cover every operation of the API. The [releases](#releases) section has the names and destinations.
 
 ## Hard rules
 
@@ -24,9 +24,12 @@ Current state: repository scaffold. The API only serves `GET /healthz`; the sync
 | Path | Content |
 | --- | --- |
 | `apps/api/cmd/api` | Go entry point: wiring only |
-| `apps/api/internal` | Go packages: configuration, HTTP, and later storage and sync |
+| `apps/api/cmd/bench` | Go entry point of `make bench` |
+| `apps/api/internal` | Go packages: `config`, `download`, `padron` (parser), `storage`, `sync`, `keys`, `httpapi` and `benchmark` |
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
-| `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs |
+| `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
+| `openapi.yaml` | API contract |
+| `Dockerfile`, `docker-compose.yml` | Images of the API and the MCP server, and their deployment |
 | `benchmarks` | Measured sync results (`.txt`), the source for the README tables |
 | `.github/workflows` | Release workflows, for the Docker images and each SDK; there is no CI, so run `make check` locally |
 
@@ -90,9 +93,9 @@ Pitfalls:
   - Generate keys with `crypto/rand` and store only their SHA-256 digest. Compare digests in constant time, and never log a key.
   - Issued keys live in their own storage (a separate SQLite file), because the padrón data is replaced on every sync and the keys must survive it.
   - A missing, unknown or revoked key gets 401; a valid key without the scope gets 403. `GET /healthz` is the only public route.
-- **On-demand sync.** `POST /v1/syncs` (`write` scope) starts the same job as the schedule, in the background, and answers 202. If a sync is already running it answers 409. `GET /v1/syncs/latest` (`read` scope) reports its state.
+- **On-demand sync.** `POST /v1/syncs` (`write` scope) starts the same job as the schedule, in the background, and answers 202. If a sync is already running it answers 409. `GET /v1/syncs/latest` (`read` scope) reports its state, and `GET /v1/syncs/latest/events` (`read` scope) streams it as Server-Sent Events until the sync ends.
 - **MCP.** Optional, enabled with `COMPOSE_PROFILES=mcp`. It is a thin layer over the API through the TypeScript SDK and never opens the database. It forwards the API key sent by the MCP client and stores none.
-- **SDKs are written by hand**, because the API has very few endpoints. An OpenAPI document describes the contract; a change to the API updates it and the three SDKs in the same pull request.
+- **SDKs are written by hand**, because the API has very few endpoints. `openapi.yaml` describes the contract; a change to the API updates it, the three SDKs and their READMEs in the same pull request.
 
 ## Validation
 
