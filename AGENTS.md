@@ -79,17 +79,16 @@ Pitfalls:
 
 ## Design decisions
 
-- **Storage.** `DATABASE_URL` selects a local SQLite file or a Turso Cloud database. Drivers: `modernc.org/sqlite` for local files and `turso.tech/database/tursogo` for Turso (`libsql-client-go` is deprecated). Neither needs CGO, but `tursogo` loads a native library: once it is added, the binary is dynamically linked and the runtime image needs glibc instead of `distroless/static`.
-- **Full replacement.** Each sync loads the whole file next to the live data, in a new file or table. Only when the load has finished and passed its checks (plausible row count, no read errors) do lookups switch to it, and only then is the previous data deleted. A failed sync discards the new data and leaves the live data untouched. Disk space must allow for both copies.
+- **Storage.** `DATABASE_URL` is a local SQLite file, opened with `modernc.org/sqlite`, which needs no CGO. Turso Cloud was considered and postponed: #11 has the reasons.
+- **Full replacement.** Each sync loads the whole file next to the live data, in a new file. Only when the load has finished and passed its checks (plausible row count, no read errors) do lookups switch to it, and only then is the previous data deleted. A failed sync discards the new data and leaves the live data untouched. Disk space must allow for both copies.
 - **Concurrency.** SQLite allows one writer at a time, so parallel inserts do not make a local load faster. Use a bounded pipeline: one reader, `SYNC_WORKERS` parsers, one writer with large transactions. Bounded channels keep memory flat. Never run two syncs at once.
-- **Turso cost.** Turso bills rows written: one full load is about 18.6 million, above the 10 million per month of the free plan. Document it wherever Turso is mentioned, and check current pricing first.
 - **Schedule.** A cron expression in `SYNC_SCHEDULE`, evaluated in `SYNC_TIMEZONE`, running inside the API process.
 - **Authentication.** API keys, no user accounts. Clients send `Authorization: Bearer <key>`.
   - **Bootstrap**: whoever deploys the service sets `API_ADMIN_KEY` (at least 32 characters). It is the owner key: the API refuses to start without it, it is never stored in the database, and it is rotated by changing the variable and restarting.
   - **Scopes**: `read` (lookups and sync status), `write` (everything in `read`, plus starting a sync) and `admin` (everything, plus managing keys). Only `API_ADMIN_KEY` has `admin`; issued keys are `read` or `write`.
   - **Endpoints**, all `admin`: `POST /v1/keys` creates a key from a name and a scope and returns the secret once; `GET /v1/keys` lists them without secrets; `DELETE /v1/keys/{id}` revokes one, effective on the next request.
   - Generate keys with `crypto/rand` and store only their SHA-256 digest. Compare digests in constant time, and never log a key.
-  - Issued keys live in their own storage (a separate SQLite file, or a separate table in Turso), because the padrón data is replaced on every sync and the keys must survive it.
+  - Issued keys live in their own storage (a separate SQLite file), because the padrón data is replaced on every sync and the keys must survive it.
   - A missing, unknown or revoked key gets 401; a valid key without the scope gets 403. `GET /healthz` is the only public route.
 - **On-demand sync.** `POST /v1/syncs` (`write` scope) starts the same job as the schedule, in the background, and answers 202. If a sync is already running it answers 409. `GET /v1/syncs/latest` (`read` scope) reports its state.
 - **MCP.** Optional, enabled with `COMPOSE_PROFILES=mcp`. It is a thin layer over the API through the TypeScript SDK and never opens the database. It forwards the API key sent by the MCP client and stores none.
@@ -154,7 +153,7 @@ Test behaviour that can break, not everything:
 
 - **Backend**: parsing (including the pitfalls above), the sync, storage and HTTP handlers. Concurrency is the priority: no lost or duplicated rows, lookups during a swap, overlapping syncs, cancellation half way.
 - **SDKs**: against a local mock server, covering success, each error type, timeouts and retries.
-- Tests never call SUNAT or Turso. Use small fixtures with invented taxpayers.
+- Tests never call SUNAT. Use small fixtures with invented taxpayers.
 
 ## Benchmarks
 
