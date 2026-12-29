@@ -153,3 +153,21 @@ events.onmessage = ({ data }) => {
   if (sync.status !== "running") events.close();
 };
 ```
+
+## Use it from an AI assistant
+
+The optional MCP server gives AI assistants a tool, `lookup_ruc`, to look up a RUC.
+To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run `make up`,
+or run `make up-mcp`. It listens on `http://localhost:3000/mcp`.
+
+Give each assistant its own key with `read` scope. The MCP server forwards the key to
+the API and stores none. A request without a valid key gets 401. For example, with
+Claude Code:
+
+```sh
+claude mcp add --transport http padron-ruc http://localhost:3000/mcp \
+  --header "Authorization: Bearer $API_KEY"
+```
+
+If you publish it under another host name, add that name to `MCP_ALLOWED_HOSTS`.
+Outside Docker, `API_URL` is the address of the API, by default `http://127.0.0.1:8080`.

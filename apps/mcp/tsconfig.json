@@ -1,5 +1,9 @@
 {
   "extends": "../../tsconfig.base.json",
-  "compilerOptions": { "types": ["bun"] },
+  "compilerOptions": {
+    "types": ["bun"],
+    // Use the source of the SDK, so that nothing has to be built first.
+    "paths": { "padron-ruc-sunat": ["../../sdks/typescript/src/index.ts"] }
+  },
   "include": ["src", "test"]
 }
