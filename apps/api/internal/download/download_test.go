@@ -61,6 +61,8 @@ func serve(t *testing.T, handle func(n int, w http.ResponseWriter, r *http.Reque
 	return d, &requests
 }
 
+func ignore(Progress) {}
+
 func send(w http.ResponseWriter, body []byte) {
 	w.Header().Set("ETag", etag)
 	w.Header().Set("Last-Modified", lastModified)
@@ -131,7 +133,7 @@ func TestDownload(t *testing.T) {
 				send(w, body)
 			})
 			path := filepath.Join(t.TempDir(), "padron.zip")
-			version, err := d.Download(t.Context(), path, Version{})
+			version, err := d.Download(t.Context(), path, Version{}, ignore)
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Download() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -170,7 +172,7 @@ func TestDownloadUnchanged(t *testing.T) {
 				http.ServeContent(w, r, "", modified, bytes.NewReader(body))
 			})
 			path := filepath.Join(t.TempDir(), "padron.zip")
-			_, err := d.Download(t.Context(), path, tt.known)
+			_, err := d.Download(t.Context(), path, tt.known, ignore)
 			if !errors.Is(err, tt.want) {
 				t.Fatalf("Download() error = %v, want %v", err, tt.want)
 			}
@@ -305,7 +307,7 @@ func TestDownloadResumes(t *testing.T) {
 				tt.handle(n, w, r)
 			})
 			path := filepath.Join(t.TempDir(), "padron.zip")
-			version, err := d.Download(t.Context(), path, Version{})
+			version, err := d.Download(t.Context(), path, Version{}, ignore)
 			if err != nil {
 				t.Fatalf("Download() error = %v", err)
 			}
@@ -329,7 +331,7 @@ func TestDownloadIgnoresLeftoverPartialFile(t *testing.T) {
 	if err := os.WriteFile(path+".part", make([]byte, 2*len(body)), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Download(t.Context(), path, Version{}); err != nil {
+	if _, err := d.Download(t.Context(), path, Version{}, ignore); err != nil {
 		t.Fatalf("Download() error = %v", err)
 	}
 	checkFiles(t, path, body)
@@ -347,7 +349,7 @@ func TestDownloadStalled(t *testing.T) {
 	})
 	d.stallTimeout = 200 * time.Millisecond
 	path := filepath.Join(t.TempDir(), "padron.zip")
-	if _, err := d.Download(t.Context(), path, Version{}); err != nil {
+	if _, err := d.Download(t.Context(), path, Version{}, ignore); err != nil {
 		t.Fatalf("Download() error = %v", err)
 	}
 	if requests.Load() != 2 {
@@ -358,7 +360,7 @@ func TestDownloadStalled(t *testing.T) {
 	d, _ = serve(t, func(_ int, _ http.ResponseWriter, r *http.Request) { <-r.Context().Done() })
 	d.attempts = 1
 	d.stallTimeout = 20 * time.Millisecond
-	if _, err := d.Download(t.Context(), path, Version{}); !errors.Is(err, errStalled) {
+	if _, err := d.Download(t.Context(), path, Version{}, ignore); !errors.Is(err, errStalled) {
 		t.Errorf("Download() error = %v, want %v", err, errStalled)
 	}
 }
@@ -380,7 +382,7 @@ func TestDownloadCancelled(t *testing.T) {
 				time.Sleep(time.Millisecond)
 			}
 		})
-		if _, err := d.Download(ctx, path, Version{}); !errors.Is(err, context.Canceled) {
+		if _, err := d.Download(ctx, path, Version{}, ignore); !errors.Is(err, context.Canceled) {
 			t.Fatalf("Download() error = %v, want %v", err, context.Canceled)
 		}
 		if requests.Load() != 1 {
@@ -395,7 +397,7 @@ func TestDownloadCancelled(t *testing.T) {
 		d, _ := serve(t, func(_ int, w http.ResponseWriter, _ *http.Request) { w.WriteHeader(503) })
 		d.minBackoff, d.maxBackoff = time.Hour, time.Hour
 		path := filepath.Join(t.TempDir(), "padron.zip")
-		if _, err := d.Download(ctx, path, Version{}); !errors.Is(err, context.DeadlineExceeded) {
+		if _, err := d.Download(ctx, path, Version{}, ignore); !errors.Is(err, context.DeadlineExceeded) {
 			t.Fatalf("Download() error = %v, want %v", err, context.DeadlineExceeded)
 		}
 	})
@@ -408,7 +410,7 @@ func TestDownloadKeepsPreviousFileOnFailure(t *testing.T) {
 	if err := os.WriteFile(path, previous, 0o600); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := d.Download(t.Context(), path, Version{}); err == nil {
+	if _, err := d.Download(t.Context(), path, Version{}, ignore); err == nil {
 		t.Fatal("Download() succeeded")
 	}
 	checkFiles(t, path, previous)
@@ -418,10 +420,52 @@ func TestDownloadDiskErrorIsNotRetried(t *testing.T) {
 	body := zipFile(t)
 	d, requests := serve(t, func(_ int, w http.ResponseWriter, _ *http.Request) { send(w, body) })
 	path := filepath.Join(t.TempDir(), "missing", "padron.zip")
-	if _, err := d.Download(t.Context(), path, Version{}); !errors.Is(err, os.ErrNotExist) {
+	if _, err := d.Download(t.Context(), path, Version{}, ignore); !errors.Is(err, os.ErrNotExist) {
 		t.Fatalf("Download() error = %v, want %v", err, os.ErrNotExist)
 	}
 	if requests.Load() != 1 {
 		t.Errorf("requests = %d, want 1", requests.Load())
+	}
+}
+
+func TestDownloadReportsProgress(t *testing.T) {
+	body := zipFile(t)
+	size, half := int64(len(body)), int64(len(body)/2)
+	d, _ := serve(t, func(n int, w http.ResponseWriter, r *http.Request) {
+		w.Header().Set("ETag", etag)
+		if n == 1 {
+			sendHalf(w, body)
+			panic(http.ErrAbortHandler)
+		}
+		http.ServeContent(w, r, "", time.Time{}, bytes.NewReader(body))
+	})
+	var reports []Progress
+	path := filepath.Join(t.TempDir(), "padron.zip")
+	if _, err := d.Download(t.Context(), path, Version{}, func(p Progress) { reports = append(reports, p) }); err != nil {
+		t.Fatal(err)
+	}
+
+	// The second attempt continues from the first half, so nothing goes back.
+	verifying := slices.IndexFunc(reports, func(p Progress) bool { return p.Verifying })
+	if verifying <= 0 {
+		t.Fatalf("first verification report = %d", verifying)
+	}
+	for _, stage := range []struct {
+		reports []Progress
+		total   int64
+	}{{reports[:verifying], size}, {reports[verifying:], 256 * 1024}} {
+		last := Progress{Verifying: stage.reports[0].Verifying, Total: stage.total}
+		for _, p := range stage.reports {
+			if p.Verifying != last.Verifying || p.Total != stage.total || p.Done < last.Done {
+				t.Fatalf("progress = %+v after %+v", p, last)
+			}
+			last = p
+		}
+		if first := stage.reports[0]; first.Done != 0 || last.Done != stage.total {
+			t.Errorf("progress goes from %d to %d, want 0 to %d", first.Done, last.Done, stage.total)
+		}
+	}
+	if !slices.Contains(reports, Progress{Done: half, Total: size}) {
+		t.Error("the half of the file was not reported")
 	}
 }

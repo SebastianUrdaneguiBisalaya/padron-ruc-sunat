@@ -36,7 +36,7 @@ type Store interface {
 
 // Downloader writes the padrón zip to path, or returns download.ErrUnchanged.
 type Downloader interface {
-	Download(ctx context.Context, path string, known download.Version) (download.Version, error)
+	Download(ctx context.Context, path string, known download.Version, report func(download.Progress)) (download.Version, error)
 }
 
 // Job runs syncs, one at a time.
@@ -90,7 +90,7 @@ func New(store Store, downloader Downloader, databasePath string, workers int) (
 }
 
 // Last returns the state of the current or most recent sync, and false when
-// there has been none.
+// there has been none. A running sync includes its progress.
 func (j *Job) Last() (State, bool) {
 	j.mu.Lock()
 	defer j.mu.Unlock()
@@ -156,7 +156,11 @@ func logResult(ctx context.Context, err error) {
 
 // begin records a new sync. The caller holds running.
 func (j *Job) begin(ctx context.Context) State {
-	state := State{Status: StatusRunning, StartedAt: time.Now().UTC()}
+	state := State{
+		Status:    StatusRunning,
+		StartedAt: time.Now().UTC(),
+		Progress:  &Progress{Stage: StageDownloading},
+	}
 	j.save(state, j.version())
 	slog.InfoContext(ctx, "sync started")
 	return state
@@ -194,13 +198,42 @@ func (j *Job) run(ctx context.Context, state State) error {
 	return nil
 }
 
+// report updates the progress of the running sync.
+func (j *Job) report(update func(*Progress)) {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	next := *j.saved.Last.Progress
+	update(&next)
+	j.saved.Last.Progress = &next
+}
+
+func (j *Job) reportDownload(d download.Progress) {
+	j.report(func(p *Progress) {
+		p.Percent = percent(d.Done, d.Total)
+		if d.Verifying {
+			p.Stage = StageVerifying
+			return
+		}
+		p.Stage = StageDownloading
+		p.BytesReceived, p.BytesTotal = d.Done, max(d.Total, 0)
+	})
+}
+
+func (j *Job) reportLoad(l padron.Progress) {
+	j.report(func(p *Progress) {
+		p.Stage = StageLoading
+		p.Percent = percent(l.Read, l.Total)
+		p.RowsLoaded, p.RowsRejected = l.Rows-l.Invalid, l.Invalid
+	})
+}
+
 func (j *Job) sync(ctx context.Context, known download.Version) (download.Version, padron.Report, error) {
 	var report padron.Report
 	if !j.store.HasData() {
 		// The database is gone, so an unchanged file must be loaded again.
 		known = download.Version{}
 	}
-	version, err := j.downloader.Download(ctx, j.zipPath, known)
+	version, err := j.downloader.Download(ctx, j.zipPath, known, j.reportDownload)
 	if err != nil {
 		return version, report, err
 	}
@@ -210,14 +243,17 @@ func (j *Job) sync(ctx context.Context, known download.Version) (download.Versio
 		}
 	}()
 
+	j.report(func(p *Progress) { p.Stage, p.Percent = StageLoading, percent(0, 1) })
 	err = j.store.Load(ctx, func(yield func(padron.Taxpayer) error) error {
 		var err error
-		if report, err = padron.ParseZip(ctx, j.zipPath, j.workers, yield); err != nil {
+		if report, err = padron.ParseZip(ctx, j.zipPath, j.workers, yield, j.reportLoad); err != nil {
 			return err
 		}
 		if valid := report.Rows - report.Invalid; valid < j.minRows {
 			return fmt.Errorf("%w: got %d, expected at least %d", ErrTooFewRows, valid, j.minRows)
 		}
+		// The store only has the index left to build.
+		j.report(func(p *Progress) { p.Stage, p.Percent = StageIndexing, nil })
 		return nil
 	})
 	if report.Invalid > 0 {

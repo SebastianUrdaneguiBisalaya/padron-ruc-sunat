@@ -361,7 +361,7 @@ func TestParseZip(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			var rucs []string
-			_, err := ParseZip(t.Context(), writeZip(t, tt.files), 2, collect(&rucs))
+			_, err := ParseZip(t.Context(), writeZip(t, tt.files), 2, collect(&rucs), func(Progress) {})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("ParseZip() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -375,7 +375,7 @@ func TestParseZip(t *testing.T) {
 		if err := os.Truncate(path, 100); err != nil {
 			t.Fatal(err)
 		}
-		if _, err := ParseZip(t.Context(), path, 2, collect(new([]string))); err == nil {
+		if _, err := ParseZip(t.Context(), path, 2, collect(new([]string)), func(Progress) {}); err == nil {
 			t.Error("ParseZip() accepted a truncated zip")
 		}
 	})

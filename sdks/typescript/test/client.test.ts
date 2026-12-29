@@ -96,6 +96,15 @@ test("lookup maps nullable fields and preserves API errors", async () => {
   }
 });
 
+const progress = {
+  stage: "loading",
+  percent: 41.7,
+  bytes_received: 9,
+  bytes_total: 9,
+  rows_loaded: 7,
+  rows_rejected: 2,
+};
+
 test("start a sync without retries and read the latest one", async () => {
   const running = {
     status: "running",
@@ -104,6 +113,7 @@ test("start a sync without retries and read the latest one", async () => {
     rows_loaded: 0,
     rows_rejected: 0,
     error: null,
+    progress,
     extra: true,
   };
   let posts = 0;
@@ -112,6 +122,7 @@ test("start a sync without retries and read the latest one", async () => {
     status: "failed",
     finished_at: "2026-12-28T11:05:00Z",
     error: "network down",
+    progress: null,
   };
   const server = Bun.serve({
     hostname: "127.0.0.1",
@@ -133,6 +144,14 @@ test("start a sync without retries and read the latest one", async () => {
       rowsLoaded: 0,
       rowsRejected: 0,
       error: null,
+      progress: {
+        stage: "loading",
+        percent: 41.7,
+        bytesReceived: 9,
+        bytesTotal: 9,
+        rowsLoaded: 7,
+        rowsRejected: 2,
+      },
     });
     const conflict: unknown = await client.startSync().catch((err: unknown) => err);
     expect(conflict).toMatchObject({ status: 409 });
@@ -146,6 +165,123 @@ test("start a sync without retries and read the latest one", async () => {
     latest = { status: "other" };
     const invalid: unknown = await client.latestSync().catch((err: unknown) => err);
     expect(invalid).toBeInstanceOf(APIError);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+const event = (status: "running" | "succeeded") =>
+  `data: ${JSON.stringify({
+    status,
+    started_at: "2026-12-28T11:00:00Z",
+    finished_at: status === "running" ? null : "2026-12-28T11:05:00Z",
+    rows_loaded: 0,
+    rows_rejected: 0,
+    error: null,
+    progress: status === "running" ? progress : null,
+  })}\n\n`;
+
+/** Serves the nth connection, counting from 1, with `answer`. */
+function watchServer(answer: (n: number, req: Request) => Response) {
+  const state = { connections: 0 };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      if (
+        new URL(req.url).pathname !== "/v1/syncs/latest/events" ||
+        req.headers.get("Authorization") !== "Bearer reader"
+      )
+        return new Response(null, { status: 400 });
+      return answer(++state.connections, req);
+    },
+  });
+  return { server, state };
+}
+
+/** Sends the chunks and then stays silent. */
+function silentAfter(chunks: string[], onCancel?: () => void) {
+  return new ReadableStream({
+    start(controller) {
+      for (const chunk of chunks) controller.enqueue(new TextEncoder().encode(chunk));
+    },
+    cancel: () => onCancel?.(),
+  });
+}
+
+test("watch a sync and reconnect until it ends", async () => {
+  const running = event("running");
+  const { server, state } = watchServer((n) => {
+    // An event may arrive in pieces, and a stream may end half way.
+    if (n === 1) return new Response(running + running.slice(0, 20));
+    if (n === 2) return new Response(null, { status: 503 });
+    if (n === 3)
+      return new Response(silentAfter([": comment\n\n", running.slice(0, 30), running.slice(30)]));
+    return new Response(running + event("succeeded") + running);
+  });
+  try {
+    const client = new Client("reader", { baseUrl: String(server.url), timeoutMs: 300 });
+    const statuses: string[] = [];
+    for await (const sync of client.watchSync()) {
+      statuses.push(sync.status);
+      expect(sync.progress?.rowsLoaded).toBe(sync.status === "running" ? 7 : undefined);
+    }
+    expect(statuses).toEqual(["running", "running", "running", "succeeded"]);
+    expect(state.connections).toBe(4);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+for (const [name, status, body, connections] of [
+  ["there is no sync", 404, "", 1],
+  ["the state is invalid", 200, "data: {}\n\n", 1],
+  ["the stream is always empty", 200, "", 5],
+] as const) {
+  test(
+    "watch fails when " + name,
+    async () => {
+      const { server, state } = watchServer(() => new Response(body, { status }));
+      try {
+        const client = new Client("reader", { baseUrl: String(server.url) });
+        const error: unknown = await client
+          .watchSync()
+          .next()
+          .catch((err: unknown) => err);
+        expect(error).toBeInstanceOf(connections === 1 ? APIError : NetworkError);
+        if (error instanceof APIError) expect(error.status).toBe(status);
+        expect(state.connections).toBe(connections);
+      } finally {
+        await server.stop(true);
+      }
+    },
+    15000,
+  );
+}
+
+test("watch closes the connection when the caller stops", async () => {
+  let cancelled = 0;
+  const bothCancelled = Promise.withResolvers<void>();
+  const onCancel = () => {
+    if (++cancelled === 2) bothCancelled.resolve();
+  };
+  const { server, state } = watchServer(
+    () => new Response(silentAfter([event("running")], onCancel)),
+  );
+  try {
+    const client = new Client("reader", { baseUrl: String(server.url) });
+    for await (const sync of client.watchSync()) {
+      expect(sync.status).toBe("running");
+      break;
+    }
+    const controller = new AbortController();
+    const watching = (async () => {
+      for await (const _ of client.watchSync(controller.signal)) controller.abort();
+    })();
+    const error: unknown = await watching.catch((err: unknown) => err);
+    expect(error).toBe(controller.signal.reason);
+    await bothCancelled.promise;
+    expect(state.connections).toBe(2);
   } finally {
     await server.stop(true);
   }

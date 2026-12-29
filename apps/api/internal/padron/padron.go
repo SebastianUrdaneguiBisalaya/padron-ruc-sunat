@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 )
 
 const (
@@ -82,8 +83,17 @@ func (r *Report) merge(batch Report) {
 	r.Errors = r.Errors[:min(len(r.Errors), maxRowErrors)]
 }
 
-// ParseZip streams the text file inside the zip at path. See Parse.
-func ParseZip(ctx context.Context, path string, workers int, yield func(Taxpayer) error) (Report, error) {
+// Progress is how far a parse has got.
+type Progress struct {
+	// Rows and Invalid count the same as in Report.
+	Rows, Invalid int
+	// Read and Total are bytes of the text file. Read is slightly ahead of Rows.
+	Read, Total int64
+}
+
+// ParseZip streams the text file inside the zip at path. See Parse. It calls
+// report after each group of rows, from the same goroutine as yield.
+func ParseZip(ctx context.Context, path string, workers int, yield func(Taxpayer) error, report func(Progress)) (Report, error) {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return Report{}, fmt.Errorf("open padrón zip: %w", err)
@@ -100,7 +110,22 @@ func ParseZip(ctx context.Context, path string, workers int, yield func(Taxpayer
 	}
 	defer text.Close()
 
-	return Parse(ctx, text, workers, yield)
+	counted := &countingReader{r: text}
+	return parse(ctx, counted, workers, yield, func(r Report) {
+		report(Progress{Rows: r.Rows, Invalid: r.Invalid, Read: counted.n.Load(), Total: int64(entry.UncompressedSize64)})
+	})
+}
+
+// countingReader counts the bytes read, which other goroutines can load.
+type countingReader struct {
+	r io.Reader
+	n atomic.Int64
+}
+
+func (c *countingReader) Read(p []byte) (int, error) {
+	n, err := c.r.Read(p)
+	c.n.Add(int64(n))
+	return n, err
 }
 
 func textFile(files []*zip.File) (*zip.File, error) {
@@ -129,6 +154,11 @@ func textFile(files []*zip.File) (*zip.File, error) {
 // fails, ctx is cancelled or yield returns an error; the report is then partial.
 // Every goroutine has finished when it returns, so r can be closed.
 func Parse(ctx context.Context, r io.Reader, workers int, yield func(Taxpayer) error) (Report, error) {
+	return parse(ctx, r, workers, yield, func(Report) {})
+}
+
+// parse calls onBatch with the report so far after yielding each batch.
+func parse(ctx context.Context, r io.Reader, workers int, yield func(Taxpayer) error, onBatch func(Report)) (Report, error) {
 	var report Report
 	lines := bufio.NewReaderSize(r, maxLineBytes)
 	if err := readHeader(lines); err != nil {
@@ -169,6 +199,7 @@ func Parse(ctx context.Context, r io.Reader, workers int, yield func(Taxpayer) e
 				return report, fmt.Errorf("handle taxpayer %s: %w", taxpayer.RUC, err)
 			}
 		}
+		onBatch(report)
 	}
 	if err := ctx.Err(); err != nil {
 		return report, fmt.Errorf("parse padrón: %w", err)

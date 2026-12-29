@@ -4,8 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"io"
+	"net/http"
 	"net/http/httptest"
 	"reflect"
+	"strings"
+	stdsync "sync"
 	"testing"
 	"time"
 
@@ -24,7 +28,11 @@ func (f *fakeSyncs) Start() (sync.State, error) {
 	if f.err != nil {
 		return sync.State{}, f.err
 	}
-	f.last = &sync.State{Status: sync.StatusRunning, StartedAt: time.Date(2026, 12, 28, 11, 0, 0, 0, time.UTC)}
+	f.last = &sync.State{
+		Status:    sync.StatusRunning,
+		StartedAt: time.Date(2026, 12, 28, 11, 0, 0, 0, time.UTC),
+		Progress:  &sync.Progress{Stage: sync.StageDownloading},
+	}
 	return *f.last, nil
 }
 
@@ -34,6 +42,8 @@ func (f *fakeSyncs) Last() (sync.State, bool) {
 	}
 	return *f.last, true
 }
+
+func (f *fakeSyncs) Stopping() <-chan struct{} { return nil }
 
 func TestSyncs(t *testing.T) {
 	_, registry, store := setupRouter(t)
@@ -78,6 +88,10 @@ func TestSyncs(t *testing.T) {
 	running := map[string]any{
 		"status": "running", "started_at": "2026-12-28T11:00:00Z", "finished_at": nil,
 		"rows_loaded": 0.0, "rows_rejected": 0.0, "error": nil,
+		"progress": map[string]any{
+			"stage": "downloading", "percent": nil, "bytes_received": 0.0, "bytes_total": nil,
+			"rows_loaded": 0.0, "rows_rejected": 0.0,
+		},
 	}
 	for _, scope := range []keys.Scope{keys.Write, keys.Admin} {
 		w := start(tokens[scope])
@@ -90,17 +104,28 @@ func TestSyncs(t *testing.T) {
 		check(latest(token), 200, running)
 	}
 
+	percent := 41.7
+	syncs.last.Progress = &sync.Progress{
+		Stage: sync.StageLoading, Percent: &percent, BytesReceived: 9, BytesTotal: 9, RowsLoaded: 7, RowsRejected: 2,
+	}
+	running["progress"] = map[string]any{
+		"stage": "loading", "percent": 41.7, "bytes_received": 9.0, "bytes_total": 9.0,
+		"rows_loaded": 7.0, "rows_rejected": 2.0,
+	}
+	check(latest(ownerKey), 200, running)
+
+	syncs.last.Progress = nil
 	finished := time.Date(2026, 12, 28, 11, 5, 0, 0, time.UTC)
 	syncs.last.FinishedAt = &finished
 	syncs.last.Status, syncs.last.RowsLoaded, syncs.last.RowsRejected = sync.StatusSucceeded, 10, 1
 	check(latest(ownerKey), 200, map[string]any{
 		"status": "succeeded", "started_at": "2026-12-28T11:00:00Z", "finished_at": "2026-12-28T11:05:00Z",
-		"rows_loaded": 10.0, "rows_rejected": 1.0, "error": nil,
+		"rows_loaded": 10.0, "rows_rejected": 1.0, "error": nil, "progress": nil,
 	})
 	syncs.last.Status, syncs.last.RowsLoaded, syncs.last.Error = sync.StatusFailed, 0, "network down"
 	check(latest(ownerKey), 200, map[string]any{
 		"status": "failed", "started_at": "2026-12-28T11:00:00Z", "finished_at": "2026-12-28T11:05:00Z",
-		"rows_loaded": 0.0, "rows_rejected": 1.0, "error": "network down",
+		"rows_loaded": 0.0, "rows_rejected": 1.0, "error": "network down", "progress": nil,
 	})
 
 	syncs.err = sync.ErrRunning
@@ -111,4 +136,157 @@ func TestSyncs(t *testing.T) {
 	check(start(ownerKey), 500, code("internal_error"))
 	check(request(router, "GET", "/v1/syncs", ownerKey, ""), 405, code("method_not_allowed"))
 	check(request(router, "POST", "/v1/syncs/latest", ownerKey, ""), 405, code("method_not_allowed"))
+}
+
+// countdown is a sync that ends after its state has been read some times.
+type countdown struct {
+	fakeSyncs
+	mu    stdsync.Mutex
+	reads int
+}
+
+func (c *countdown) Last() (sync.State, bool) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.reads--; c.reads < 0 {
+		return sync.State{Status: sync.StatusSucceeded, RowsLoaded: 10}, true
+	}
+	return sync.State{Status: sync.StatusRunning, Progress: &sync.Progress{Stage: sync.StageLoading}}, true
+}
+
+// statuses returns the status in each event of a stream.
+func statuses(t *testing.T, stream string) []string {
+	t.Helper()
+	var got []string
+	for event := range strings.SplitSeq(strings.TrimSuffix(stream, "\n\n"), "\n\n") {
+		data, ok := strings.CutPrefix(event, "data: ")
+		var body syncBody
+		if err := json.Unmarshal([]byte(data), &body); !ok || err != nil {
+			t.Errorf("event = %q, %v", event, err)
+		}
+		got = append(got, string(body.Status))
+	}
+	return got
+}
+
+func TestSyncEvents(t *testing.T) {
+	_, registry, store := setupRouter(t)
+	const clients = 3
+	syncs := &countdown{reads: 3 * clients}
+	server := httptest.NewUnstartedServer(NewRouter(store, registry, syncs))
+	// Shorter than the stream, which must outlive them.
+	server.Config.ReadTimeout = 500 * time.Millisecond
+	server.Config.WriteTimeout = 500 * time.Millisecond
+	server.Start()
+	defer server.Close()
+
+	var running stdsync.WaitGroup
+	for range clients {
+		running.Go(func() {
+			req, err := http.NewRequestWithContext(t.Context(), "GET", server.URL+"/v1/syncs/latest/events", nil)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			req.Header.Set("Authorization", "Bearer "+ownerKey)
+			resp, err := http.DefaultClient.Do(req)
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer resp.Body.Close()
+			stream, err := io.ReadAll(resp.Body)
+			if err != nil || resp.StatusCode != 200 || resp.Header.Get("Content-Type") != "text/event-stream" {
+				t.Errorf("stream = %d %v, %v", resp.StatusCode, resp.Header, err)
+				return
+			}
+			got := statuses(t, string(stream))
+			if len(got) < 3 || got[0] != "running" || got[len(got)-1] != "succeeded" {
+				t.Errorf("statuses = %q", got)
+			}
+		})
+	}
+	running.Wait()
+}
+
+func TestSyncEventsAnswersAtOnce(t *testing.T) {
+	_, registry, store := setupRouter(t)
+	syncs := &fakeSyncs{}
+	router := NewRouter(store, registry, syncs)
+	const path = "/v1/syncs/latest/events"
+	for _, tt := range []struct {
+		method, token string
+		status        int
+	}{{"GET", "", 401}, {"GET", ownerKey, 404}, {"POST", ownerKey, 405}} {
+		if w := request(router, tt.method, path, tt.token, ""); w.Code != tt.status {
+			t.Errorf("%s = %d, want %d", tt.method, w.Code, tt.status)
+		}
+	}
+	syncs.last = &sync.State{Status: sync.StatusRunning}
+	if w := request(router, "HEAD", path, ownerKey, ""); w.Code != 200 || w.Body.Len() != 0 {
+		t.Errorf("HEAD = %d %q", w.Code, w.Body)
+	}
+	syncs.last = &sync.State{Status: sync.StatusFailed, Error: "line\n\nbreak"}
+	if got := statuses(t, request(router, "GET", path, ownerKey, "").Body.String()); !reflect.DeepEqual(got, []string{"failed"}) {
+		t.Errorf("statuses = %q", got)
+	}
+}
+
+// stuckWriter is a client that does not read, so a write only ends when expired.
+type stuckWriter struct {
+	*httptest.ResponseRecorder
+	writing, expired chan struct{}
+	deadline         time.Time
+}
+
+func (w *stuckWriter) SetWriteDeadline(d time.Time) error {
+	w.deadline = d
+	return nil
+}
+
+func (w *stuckWriter) Write([]byte) (int, error) {
+	close(w.writing)
+	<-w.expired
+	return 0, errors.New("deadline exceeded")
+}
+
+func TestSyncEventsSlowClient(t *testing.T) {
+	a := api{syncs: &countdown{reads: 2}}
+	slow := &stuckWriter{
+		ResponseRecorder: httptest.NewRecorder(), writing: make(chan struct{}), expired: make(chan struct{}),
+	}
+	slowDone := make(chan struct{})
+	go func() {
+		defer close(slowDone)
+		a.syncEvents(slow, httptest.NewRequest("GET", "/", nil))
+	}()
+	<-slow.writing
+	if slow.deadline.IsZero() {
+		t.Error("the write has no deadline")
+	}
+
+	// The other client gets the whole stream meanwhile.
+	w := httptest.NewRecorder()
+	a.syncEvents(w, httptest.NewRequest("GET", "/", nil))
+	if got := statuses(t, w.Body.String()); !reflect.DeepEqual(got, []string{"running", "succeeded"}) {
+		t.Errorf("statuses = %q", got)
+	}
+	close(slow.expired)
+	<-slowDone
+}
+
+func TestSyncEventsClientLeaves(t *testing.T) {
+	ctx, cancel := context.WithCancel(t.Context())
+	a := api{syncs: &countdown{reads: 1 << 30}}
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		a.syncEvents(httptest.NewRecorder(), httptest.NewRequestWithContext(ctx, "GET", "/", nil))
+	}()
+	cancel()
+	select {
+	case <-done:
+	case <-time.After(5 * time.Second):
+		t.Fatal("the stream goes on without a client")
+	}
 }

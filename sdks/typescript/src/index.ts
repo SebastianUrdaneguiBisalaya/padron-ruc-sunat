@@ -7,6 +7,8 @@ export type {
   CreatedKey,
   Scope,
   Sync,
+  SyncProgress,
+  SyncStage,
   SyncStatus,
   Taxpayer,
 } from "./client.ts";

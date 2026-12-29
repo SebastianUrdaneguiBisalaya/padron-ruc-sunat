@@ -11,6 +11,8 @@ from .client import (
     NetworkError,
     Scope,
     Sync,
+    SyncProgress,
+    SyncStage,
     SyncStatus,
     Taxpayer,
 )
@@ -26,6 +28,8 @@ __all__ = [
     "NetworkError",
     "Scope",
     "Sync",
+    "SyncProgress",
+    "SyncStage",
     "SyncStatus",
     "Taxpayer",
     "__version__",

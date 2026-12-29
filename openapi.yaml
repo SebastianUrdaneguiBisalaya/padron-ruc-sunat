@@ -51,7 +51,7 @@ paths:
     post:
       operationId: startSync
       summary: Start a sync in the background, with write or admin scope
-      description: Follow it with GET /v1/syncs/latest. An unchanged file is not loaded again.
+      description: Follow it with GET /v1/syncs/latest/events. An unchanged file is not loaded again.
       security:
         - bearer: [write]
       responses:
@@ -80,6 +80,31 @@ paths:
           content:
             application/json:
               schema: { $ref: '#/components/schemas/Sync' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/MissingSync' }
+        '500': { $ref: '#/components/responses/InternalError' }
+  /v1/syncs/latest/events:
+    get:
+      operationId: watchSync
+      summary: Follow the running sync in real time, with read, write or admin scope
+      description: |
+        Server-Sent Events. Each event is unnamed and its data is a Sync object in
+        one line. There is one at once and then about one per second. The stream
+        ends after the first event whose status is not running, so it has a single
+        event when no sync is running. If it ends before that, for example because
+        the API is stopping, connect again: every event has the whole state.
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: The state of the last sync, until it ends
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                example: |+
+                  data: {"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"progress":{"stage":"downloading","percent":41.7,"bytes_received":165675008,"bytes_total":397312345,"rows_loaded":0,"rows_rejected":0}}
+
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/MissingSync' }
         '500': { $ref: '#/components/responses/InternalError' }
@@ -258,7 +283,7 @@ components:
         kilometer: { type: [string, 'null'] }
     Sync:
       type: object
-      required: [status, started_at, finished_at, rows_loaded, rows_rejected, error]
+      required: [status, started_at, finished_at, rows_loaded, rows_rejected, error, progress]
       properties:
         status:
           type: string
@@ -277,6 +302,36 @@ components:
         error:
           type: [string, 'null']
           description: Why the sync failed, for people. Null unless the status is failed.
+        progress:
+          description: Null unless the status is running
+          oneOf:
+            - $ref: '#/components/schemas/SyncProgress'
+            - type: 'null'
+    SyncProgress:
+      type: object
+      required: [stage, percent, bytes_received, bytes_total, rows_loaded, rows_rejected]
+      properties:
+        stage:
+          type: string
+          enum: [downloading, verifying, loading, indexing]
+          description: In this order, but a failed download or verification goes back to downloading.
+        percent:
+          type: [number, 'null']
+          minimum: 0
+          maximum: 100
+          description: Of the current stage. Null while indexing, or if the size of the file is unknown.
+        bytes_received:
+          type: integer
+          minimum: 0
+          description: Bytes of the zip. It goes back if the download has to start again.
+        bytes_total:
+          type: [integer, 'null']
+          description: Null while the size of the file is unknown
+        rows_loaded:
+          type: integer
+          minimum: 0
+          description: Rows stored so far. Lookups use the previous data until the sync succeeds.
+        rows_rejected: { type: integer, minimum: 0 }
     KeyInput:
       type: object
       required: [name, scope]

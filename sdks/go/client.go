@@ -1,6 +1,7 @@
 package padronruc
 
 import (
+	"bufio"
 	"bytes"
 	"context"
 	"encoding/hex"
@@ -8,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"iter"
 	"math/rand/v2"
 	"net/http"
 	"strconv"
@@ -159,6 +161,34 @@ const (
 	SyncFailed SyncStatus = "failed"
 )
 
+// SyncStage is what a running sync is doing.
+type SyncStage string
+
+const (
+	// SyncDownloading means that the file is being received.
+	SyncDownloading SyncStage = "downloading"
+	// SyncVerifying means that the downloaded file is being checked.
+	SyncVerifying SyncStage = "verifying"
+	// SyncLoading means that the rows are being stored.
+	SyncLoading SyncStage = "loading"
+	// SyncIndexing is the last stage, and has no percentage.
+	SyncIndexing SyncStage = "indexing"
+)
+
+// SyncProgress is how far a running sync has got.
+type SyncProgress struct {
+	Stage SyncStage `json:"stage"`
+	// Percent is that of the stage, or nil when it cannot be measured.
+	Percent *float64 `json:"percent"`
+	// BytesReceived goes back if the download has to start again.
+	BytesReceived int64 `json:"bytes_received"`
+	// BytesTotal is nil while the size of the file is unknown.
+	BytesTotal *int64 `json:"bytes_total"`
+	// RowsLoaded counts rows that lookups do not see until the sync succeeds.
+	RowsLoaded   int `json:"rows_loaded"`
+	RowsRejected int `json:"rows_rejected"`
+}
+
 // Sync is the state of a registry sync.
 type Sync struct {
 	Status    SyncStatus `json:"status"`
@@ -170,6 +200,8 @@ type Sync struct {
 	RowsRejected int `json:"rows_rejected"`
 	// Error is nil unless the sync failed.
 	Error *string `json:"error"`
+	// Progress is nil unless the sync is running.
+	Progress *SyncProgress `json:"progress"`
 }
 
 func (s Sync) valid() bool {
@@ -190,6 +222,96 @@ func (c *Client) StartSync(ctx context.Context) (Sync, error) {
 // there has been none.
 func (c *Client) LatestSync(ctx context.Context) (Sync, error) {
 	return c.sync(ctx, "GET", "/v1/syncs/latest", 200)
+}
+
+// watchAttempts is how many connections in a row may fail before giving up.
+const watchAttempts = 5
+
+// WatchSync yields the state of the running sync about once per second, and ends
+// after yielding its final state. If no sync is running it yields only the most
+// recent one, and it fails with status 404 if there has been none.
+//
+// It reconnects when the connection is cut, and gives up after 5 failures in a
+// row. An error is always the last thing it yields. The timeout of the client
+// applies to the wait for each state, not to the whole call.
+func (c *Client) WatchSync(ctx context.Context) iter.Seq2[Sync, error] {
+	return func(yield func(Sync, error) bool) {
+		for failures := 0; ; {
+			ended := false
+			wait, err := c.watch(ctx, func(s Sync) bool {
+				failures = 0
+				ended = !yield(s, nil) || s.Status != SyncRunning
+				return !ended
+			})
+			if ended {
+				return
+			}
+			if ctx.Err() != nil {
+				yield(Sync{}, ctx.Err())
+				return
+			}
+			if failures++; failures == watchAttempts || wait < 0 {
+				yield(Sync{}, err)
+				return
+			}
+			delay := time.Duration(500<<(failures-1))*time.Millisecond + rand.N(100*time.Millisecond)
+			select {
+			case <-ctx.Done():
+				yield(Sync{}, ctx.Err())
+				return
+			case <-time.After(max(delay, wait)):
+			}
+		}
+	}
+}
+
+// watch reads one stream until it is cut or yield returns false. The wait is
+// negative if connecting again would not help.
+func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duration, error) {
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	idle := time.AfterFunc(c.timeout, cancel)
+	defer idle.Stop()
+	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/v1/syncs/latest/events", nil)
+	if err != nil {
+		return -1, err
+	}
+	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Accept", "text/event-stream")
+	client := *c.http
+	client.Timeout = 0 // it would cut the stream
+	res, err := client.Do(req)
+	if err != nil {
+		return 0, &NetworkError{err}
+	}
+	defer res.Body.Close()
+	if res.StatusCode != 200 {
+		return c.retryWait(res), &APIError{res.StatusCode}
+	}
+
+	lines := bufio.NewScanner(res.Body)
+	lines.Buffer(nil, 1<<20)
+	for lines.Scan() {
+		// The API sends each state in a single line.
+		data, ok := bytes.CutPrefix(lines.Bytes(), []byte("data:"))
+		if !ok {
+			continue
+		}
+		var state Sync
+		if json.Unmarshal(data, &state) != nil || !state.valid() {
+			return -1, &APIError{200}
+		}
+		idle.Stop() // the caller may take its time
+		if !yield(state) {
+			return 0, nil
+		}
+		idle.Reset(c.timeout)
+	}
+	err = lines.Err()
+	if err == nil {
+		err = io.ErrUnexpectedEOF
+	}
+	return 0, &NetworkError{err}
 }
 
 func (c *Client) sync(ctx context.Context, method, path string, status int) (Sync, error) {
@@ -276,20 +398,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 	}
 	defer res.Body.Close()
 	if res.StatusCode != status {
-		wait := time.Duration(-1)
-		if res.StatusCode == 429 || res.StatusCode >= 500 && res.StatusCode < 600 {
-			wait = 0
-			raw := res.Header.Get("Retry-After")
-			if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
-				wait = time.Duration(seconds) * time.Second
-			} else if date, err := http.ParseTime(raw); err == nil {
-				wait = max(0, time.Until(date))
-			}
-			if wait > c.timeout {
-				wait = -1
-			}
-		}
-		return wait, &APIError{res.StatusCode}
+		return c.retryWait(res), &APIError{res.StatusCode}
 	}
 	if out != nil {
 		data, err := io.ReadAll(res.Body)
@@ -301,4 +410,23 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 		}
 	}
 	return 0, nil
+}
+
+// retryWait is how long to wait before trying again after an unexpected status,
+// or a negative number if it would not help.
+func (c *Client) retryWait(res *http.Response) time.Duration {
+	if res.StatusCode != 429 && (res.StatusCode < 500 || res.StatusCode > 599) {
+		return -1
+	}
+	wait := time.Duration(0)
+	raw := res.Header.Get("Retry-After")
+	if seconds, err := strconv.ParseUint(raw, 10, 32); err == nil {
+		wait = time.Duration(seconds) * time.Second
+	} else if date, err := http.ParseTime(raw); err == nil {
+		wait = max(0, time.Until(date))
+	}
+	if wait > c.timeout {
+		return -1
+	}
+	return wait
 }
