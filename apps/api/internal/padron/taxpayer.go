@@ -1,6 +1,7 @@
 package padron
 
 import (
+	"bytes"
 	"database/sql"
 	"errors"
 	"fmt"
@@ -24,8 +25,13 @@ var (
 	errStatus     = errors.New("status is empty")
 )
 
-// Taxpayer is one row of the padrón. Values are kept as SUNAT publishes them;
-// the nullable ones are invalid when the source has no value.
+// brokenEnye is how some rows spell "Ñ" (0xC3 0x91 in UTF-8, and 0x91 is 145).
+// It is the only letter damaged this way.
+var brokenEnye = []byte("\xc3&#145;")
+
+// Taxpayer is one row of the padrón. Values are kept as SUNAT publishes them,
+// except for broken encoding, which is repaired. The nullable ones are invalid
+// when the source has no value.
 type Taxpayer struct {
 	RUC        string
 	Name       string
@@ -80,7 +86,7 @@ func ParseRow(line []byte) (Taxpayer, error) {
 	return t, nil
 }
 
-// splitRow decodes a line from Windows-1252 and splits it into trimmed fields.
+// splitRow decodes a line and splits it into trimmed fields.
 // A backslash escapes the next character, so `\|` is a pipe inside a value.
 func splitRow(line []byte) ([fieldCount]string, error) {
 	var fields [fieldCount]string
@@ -105,9 +111,11 @@ func splitRow(line []byte) ([fieldCount]string, error) {
 		}
 		if b < utf8.RuneSelf {
 			decoded = append(decoded, b)
-		} else {
-			decoded = utf8.AppendRune(decoded, charmap.Windows1252.DecodeByte(b))
+			continue
 		}
+		r, size := decodeRune(line[i:])
+		decoded = utf8.AppendRune(decoded, r)
+		i += size - 1
 	}
 	if separators != columnCount {
 		return fields, errFieldCount
@@ -125,6 +133,41 @@ func splitRow(line []byte) ([fieldCount]string, error) {
 		return fields, fmt.Errorf("%w: text after the last separator", errFieldCount)
 	}
 	return fields, nil
+}
+
+// decodeRune decodes the first character of b, which is not ASCII, and returns
+// how many bytes it takes.
+//
+// The file is Windows-1252, but about 300 rows hold UTF-8 text, some of it encoded
+// twice or with its second byte written as an HTML entity. Only the lead bytes
+// 0xC2 and 0xC3, which cover the Spanish letters, are read as UTF-8: with others,
+// such as 0xD1 0xB4, the file really means two Windows-1252 characters ("Ñ´").
+func decodeRune(b []byte) (rune, int) {
+	if b[0] != 0xC2 && b[0] != 0xC3 {
+		return charmap.Windows1252.DecodeByte(b[0]), 1
+	}
+	if bytes.HasPrefix(b, brokenEnye) {
+		return 'Ñ', len(brokenEnye)
+	}
+	r, size := utf8.DecodeRune(b)
+	if r == utf8.RuneError {
+		return charmap.Windows1252.DecodeByte(b[0]), 1
+	}
+	if r != 'Â' && r != 'Ã' {
+		return r, size
+	}
+
+	// Encoded twice: r and the next character are the two bytes of a letter.
+	next, nextSize := utf8.DecodeRune(b[size:])
+	second, ok := charmap.Windows1252.EncodeRune(next)
+	if !ok || nextSize < 2 {
+		return r, size
+	}
+	letter, _ := utf8.DecodeRune([]byte{byte(r), second})
+	if letter == utf8.RuneError {
+		return r, size
+	}
+	return letter, size + nextSize
 }
 
 // nullable treats blank values and values made only of dashes as missing.

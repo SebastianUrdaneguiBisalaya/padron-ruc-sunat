@@ -47,6 +47,7 @@ Measured on the file of 2026-12-28:
 - Generated around 02:40 Lima time. The server sends `ETag` and `Last-Modified`: use them to skip unchanged files.
 - Pipe-delimited with a trailing pipe (16 fields, the last one empty), LF line endings, no quoting: a `"` is a literal character.
 - Single-byte encoding, **not UTF-8**. Bytes `0x91`-`0x97` are present, so decode as Windows-1252, not ISO-8859-1.
+- About 300 rows mix in UTF-8 text: 102 as raw bytes (`0xC3 0x91` for `Ñ`), 5 of them encoded twice, and some 200 with `Ñ` written as `0xC3` plus the HTML entity `&#145;`. The parser repairs them, reading as UTF-8 only the sequences that start with `0xC2` or `0xC3`; others, such as `0xD1 0xB4` (`Ñ´`), are real Windows-1252 text.
 - No duplicate RUCs. Rows are **not** sorted by RUC.
 
 | # | Source column | Field | Rows with a value | Nullable |

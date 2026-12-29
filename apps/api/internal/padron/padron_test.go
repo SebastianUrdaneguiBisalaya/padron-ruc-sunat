@@ -99,6 +99,38 @@ func TestParseRow(t *testing.T) {
 	}
 }
 
+// The rows are raw bytes, because they mix Windows-1252 with UTF-8.
+func TestParseRowRepairsUTF8(t *testing.T) {
+	tests := []struct {
+		name string
+		raw  string
+		want string
+	}{
+		{name: "UTF-8", raw: "DISE\xc3\x91O CORPORACI\xc3\x93N", want: "DISEÑO CORPORACIÓN"},
+		{name: "UTF-8 with a byte undefined in Windows-1252", raw: "HERN\xc3\x81N", want: "HERNÁN"},
+		{name: "UTF-8 symbol", raw: "N\xc2\xb0 5", want: "N° 5"},
+		{name: "UTF-8 encoded twice", raw: "MONSE\xc3\x83\xe2\x80\x98OR", want: "MONSEÑOR"},
+		{name: "UTF-8 with an HTML entity", raw: "DO\xc3&#145;A ANA", want: "DOÑA ANA"},
+		{name: "other HTML entities are kept", raw: "UNO&#8729;DOS &#145;", want: "UNO&#8729;DOS &#145;"},
+		{name: "both encodings in one value", raw: "PE\xd1A DISE\xc3\x91O", want: "PEÑA DISEÑO"},
+		{name: "letter followed by an acute accent", raw: "MZ \xd1\xb4 CAF\xc9\xb4S", want: "MZ Ñ´ CAFÉ´S"},
+		{name: "letter followed by a quote or a no-break space", raw: "PER\xda\x94 PER\xda\xa0S", want: "PERÚ” PERÚ\u00a0S"},
+		{name: "lone Windows-1252 tilde", raw: "S\xc3O \xc3", want: "SÃO Ã"},
+		{name: "UTF-8 tilde", raw: "S\xc3\x83O \xc3\x83", want: "SÃO Ã"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			got, err := ParseRow([]byte("20000000001|" + tt.raw + "|ACTIVO|-|-|-|-|-|-|-|-|-|-|-|-|"))
+			if err != nil {
+				t.Fatalf("ParseRow() error = %v", err)
+			}
+			if got.Name != tt.want {
+				t.Errorf("Name = %q, want %q", got.Name, tt.want)
+			}
+		})
+	}
+}
+
 func collect(rucs *[]string) func(Taxpayer) error {
 	return func(t Taxpayer) error {
 		*rucs = append(*rucs, t.RUC)
