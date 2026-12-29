@@ -1,0 +1,62 @@
+.DEFAULT_GOAL := help
+.PHONY: help install dev-api dev-mcp format lint typecheck test check build clean up up-mcp down logs ps
+
+help: ## List the available targets
+	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-10s %s\n", $$1, $$2}'
+
+install: ## Install the dependencies of every workspace
+	bun install --frozen-lockfile
+	uv sync --locked
+	go mod download
+
+dev-api: ## Run the API locally
+	go run ./apps/api/cmd/api
+
+dev-mcp: ## Run the MCP server locally with reload
+	bun run --cwd apps/mcp dev
+
+format: ## Format every language
+	bun run format
+	uv run ruff format
+	gofmt -w apps/api sdks/go
+
+lint: ## Check formatting and lint every language
+	bun run format:check
+	bun run lint
+	uv run ruff format --check
+	uv run ruff check
+	@test -z "$$(gofmt -l apps/api sdks/go)" || { gofmt -l apps/api sdks/go; exit 1; }
+	go vet ./... ./sdks/go/...
+
+typecheck: ## Type-check TypeScript and Python
+	bun run typecheck
+	uv run mypy
+
+test: ## Run every test suite
+	go test -race ./... ./sdks/go/...
+	bun run test
+	uv run pytest
+
+check: lint typecheck test build ## Run lint, type checks, tests and build
+
+build: ## Build the API binary and the TypeScript packages
+	CGO_ENABLED=0 go build -trimpath -o bin/api ./apps/api/cmd/api
+	bun run build
+
+clean: ## Remove build output and tool caches
+	rm -rf bin dist apps/mcp/dist sdks/typescript/dist .pytest_cache .mypy_cache .ruff_cache
+
+up: ## Production: build and start the services enabled in .env
+	docker compose up --build --wait
+
+up-mcp: ## Production: same as "up", always including the MCP server
+	docker compose --profile mcp up --build --wait
+
+down: ## Production: stop the services and keep the data
+	docker compose --profile mcp down
+
+logs: ## Production: follow the logs
+	docker compose --profile mcp logs -f
+
+ps: ## Production: show the state of the services
+	docker compose --profile mcp ps

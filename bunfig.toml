@@ -1,0 +1,5 @@
+[install]
+# Always save exact versions, never ranges.
+exact = true
+# One shared node_modules at the repository root.
+linker = "hoisted"

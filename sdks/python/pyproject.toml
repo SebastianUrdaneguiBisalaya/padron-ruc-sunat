@@ -1,0 +1,20 @@
+[build-system]
+requires = ["hatchling==1.33.0"]
+build-backend = "hatchling.build"
+
+[project]
+name = "padron-ruc-sunat"
+version = "0.1.0"
+description = "Python SDK for the self-hosted padron-ruc-sunat API"
+license = "MIT"
+license-files = ["LICENSE"]
+authors = [{ name = "Sebastian Marat Urdanegui Bisalaya" }]
+requires-python = ">=3.10"
+dependencies = ["pydantic>=2.14.4,<3"]
+
+[project.urls]
+Homepage = "https://sebastianurdanegui.com"
+Repository = "https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/padron_ruc_sunat"]

@@ -1,0 +1,31 @@
+name: Release Python SDK
+
+# Publishes to PyPI through trusted publishing (OIDC): no access token.
+on:
+  push:
+    tags: ["sdks/python/v*"]
+
+permissions:
+  contents: read
+
+jobs:
+  publish:
+    runs-on: ubuntu-latest
+    environment: pypi
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+        with:
+          enable-cache: false
+      - name: Check that the tag matches pyproject.toml
+        run: test "${GITHUB_REF_NAME##*/v}" = "$(uv version --package padron-ruc-sunat --short)"
+      - run: uv sync --locked
+      - run: uv run mypy
+      - run: uv run pytest
+      - run: uv build --package padron-ruc-sunat --out-dir dist
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3

@@ -1,0 +1,47 @@
+{
+  "name": "padron-ruc-sunat-monorepo",
+  "private": true,
+  "license": "MIT",
+  "author": {
+    "name": "Sebastian Marat Urdanegui Bisalaya",
+    "url": "https://sebastianurdanegui.com"
+  },
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git"
+  },
+  "type": "module",
+  "packageManager": "bun@1.4.2",
+  "workspaces": {
+    "packages": [
+      "apps/mcp",
+      "sdks/typescript"
+    ],
+    "catalog": {
+      "@modelcontextprotocol/client": "2.6.0",
+      "@modelcontextprotocol/server": "2.6.0",
+      "@types/bun": "1.5.0",
+      "husky": "9.1.7",
+      "oxfmt": "0.85.0",
+      "oxlint": "1.100.0",
+      "typescript": "7.1.2",
+      "zod": "4.6.7"
+    }
+  },
+  "scripts": {
+    "prepare": "husky",
+    "format": "oxfmt",
+    "format:check": "oxfmt --check",
+    "lint": "oxlint",
+    "typecheck": "bun run --filter '*' typecheck",
+    "build": "bun run --filter '*' build",
+    "test": "bun run --filter '*' test"
+  },
+  "devDependencies": {
+    "@types/bun": "catalog:",
+    "husky": "catalog:",
+    "oxfmt": "catalog:",
+    "oxlint": "catalog:",
+    "typescript": "catalog:"
+  }
+}
