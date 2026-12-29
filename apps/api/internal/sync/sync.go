@@ -50,6 +50,9 @@ type Job struct {
 
 	running sync.Mutex
 
+	starting   sync.Mutex // orders Start and Wait
+	background sync.WaitGroup
+
 	mu    sync.Mutex // guards saved
 	saved savedState
 }
@@ -105,15 +108,69 @@ func (j *Job) Run(ctx context.Context) error {
 		return ErrRunning
 	}
 	defer j.running.Unlock()
+	return j.run(ctx, j.begin(ctx))
+}
 
-	j.mu.Lock()
-	version := j.saved.Version
-	j.mu.Unlock()
+// Start does the same as Run in the background and returns the state of the new
+// sync at once. The sync lasts until it ends or ctx is cancelled, so ctx must not
+// be that of a request. Its owner cancels ctx and calls Wait.
+func (j *Job) Start(ctx context.Context) (State, error) {
+	if !j.running.TryLock() {
+		return State{}, ErrRunning
+	}
+	j.starting.Lock()
+	defer j.starting.Unlock()
+	if err := ctx.Err(); err != nil {
+		j.running.Unlock()
+		return State{}, err
+	}
+	state := j.begin(ctx)
+	j.background.Go(func() {
+		defer j.running.Unlock()
+		logResult(ctx, j.run(ctx, state))
+	})
+	return state, nil
+}
 
+// Wait returns when the syncs begun by Start have ended. Their context must be
+// cancelled first, so that no other one can begin.
+func (j *Job) Wait() {
+	// A Start that has already checked its context finishes registering its sync.
+	j.starting.Lock()
+	defer j.starting.Unlock()
+	j.background.Wait()
+}
+
+// logResult reports a sync that nobody else is waiting for.
+func logResult(ctx context.Context, err error) {
+	switch {
+	case err == nil:
+	case errors.Is(err, ErrRunning):
+		slog.InfoContext(ctx, "sync skipped", "reason", err)
+	case errors.Is(err, context.Canceled) && ctx.Err() != nil:
+		slog.InfoContext(ctx, "sync canceled")
+	default:
+		slog.ErrorContext(ctx, "sync failed", "error", err)
+	}
+}
+
+// begin records a new sync. The caller holds running.
+func (j *Job) begin(ctx context.Context) State {
 	state := State{Status: StatusRunning, StartedAt: time.Now().UTC()}
-	j.save(state, version)
+	j.save(state, j.version())
 	slog.InfoContext(ctx, "sync started")
+	return state
+}
 
+func (j *Job) version() download.Version {
+	j.mu.Lock()
+	defer j.mu.Unlock()
+	return j.saved.Version
+}
+
+// run does the sync recorded by begin and records its outcome.
+func (j *Job) run(ctx context.Context, state State) error {
+	version := j.version()
 	newVersion, report, err := j.sync(ctx, version)
 	state.RowsRejected = report.Invalid
 	switch {

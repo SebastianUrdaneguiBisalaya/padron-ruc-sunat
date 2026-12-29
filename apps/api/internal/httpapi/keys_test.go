@@ -26,7 +26,7 @@ func TestKeyLifecycle(t *testing.T) {
 		return store
 	}
 	store := open(owner)
-	router := NewRouter(store, nil)
+	router := NewRouter(store, nil, nil)
 	request := func(method, path, token, body string, status int) []byte {
 		t.Helper()
 		r := httptest.NewRequest(method, path, strings.NewReader(body))
@@ -98,7 +98,7 @@ func TestKeyLifecycle(t *testing.T) {
 	rotated := strings.Repeat("b", 32)
 	store = open(rotated)
 	defer store.Close()
-	router = NewRouter(store, nil)
+	router = NewRouter(store, nil, nil)
 	request("GET", endpoint, owner, "", 401)
 	request("GET", endpoint, items[0].Secret, "", 401)
 	request("GET", endpoint, items[1].Secret, "", 403)

@@ -95,3 +95,58 @@ test("lookup maps nullable fields and preserves API errors", async () => {
     await server.stop(true);
   }
 });
+
+test("start a sync without retries and read the latest one", async () => {
+  const running = {
+    status: "running",
+    started_at: "2026-12-28T11:00:00.123456Z",
+    finished_at: null,
+    rows_loaded: 0,
+    rows_rejected: 0,
+    error: null,
+    extra: true,
+  };
+  let posts = 0;
+  let latest: unknown = {
+    ...running,
+    status: "failed",
+    finished_at: "2026-12-28T11:05:00Z",
+    error: "network down",
+  };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const route = req.method + " " + new URL(req.url).pathname;
+      if (route === "POST /v1/syncs")
+        return Response.json(running, { status: [202, 409, 503][posts++] ?? 500 });
+      if (route === "GET /v1/syncs/latest") return Response.json(latest);
+      return new Response(null, { status: 404 });
+    },
+  });
+  try {
+    const client = new Client("writer", { baseUrl: String(server.url) });
+    expect(await client.startSync()).toEqual({
+      status: "running",
+      startedAt: new Date("2026-12-28T11:00:00.123Z"),
+      finishedAt: null,
+      rowsLoaded: 0,
+      rowsRejected: 0,
+      error: null,
+    });
+    const conflict: unknown = await client.startSync().catch((err: unknown) => err);
+    expect(conflict).toMatchObject({ status: 409 });
+    const unavailable: unknown = await client.startSync().catch((err: unknown) => err);
+    expect(unavailable).toMatchObject({ status: 503 });
+    expect(posts).toBe(3);
+
+    const last = await client.latestSync();
+    expect(last.error).toBe("network down");
+    expect(last.finishedAt).toEqual(new Date("2026-12-28T11:05:00Z"));
+    latest = { status: "other" };
+    const invalid: unknown = await client.latestSync().catch((err: unknown) => err);
+    expect(invalid).toBeInstanceOf(APIError);
+  } finally {
+    await server.stop(true);
+  }
+});

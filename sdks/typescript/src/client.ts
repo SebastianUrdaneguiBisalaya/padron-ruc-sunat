@@ -44,6 +44,37 @@ export interface Taxpayer {
   kilometer: string | null;
 }
 
+const syncSchema = z
+  .object({
+    status: z.enum(["running", "succeeded", "unchanged", "failed"]),
+    started_at: z.iso.datetime({ offset: true }),
+    finished_at: z.iso.datetime({ offset: true }).nullable(),
+    rows_loaded: z.int().nonnegative(),
+    rows_rejected: z.int().nonnegative(),
+    error: z.string().nullable(),
+  })
+  .transform((sync) => ({
+    status: sync.status,
+    startedAt: new Date(sync.started_at),
+    finishedAt: sync.finished_at === null ? null : new Date(sync.finished_at),
+    rowsLoaded: sync.rows_loaded,
+    rowsRejected: sync.rows_rejected,
+    error: sync.error,
+  }));
+/** "unchanged" means that SUNAT had not published a new file. */
+export type SyncStatus = "running" | "succeeded" | "unchanged" | "failed";
+export interface Sync {
+  status: SyncStatus;
+  startedAt: Date;
+  /** Null while the sync is running. */
+  finishedAt: Date | null;
+  /** 0 unless this sync replaced the data. */
+  rowsLoaded: number;
+  rowsRejected: number;
+  /** Null unless the sync failed. */
+  error: string | null;
+}
+
 const idSchema = z.string().regex(/^[0-9a-f]{32}$/);
 const keySchema = z.object({
   id: idSchema,
@@ -101,6 +132,14 @@ export class Client {
     if (!result.success || result.data.ruc !== ruc) throw new APIError(200);
     return result.data;
   }
+  /** Starts a sync in the background. Fails with status 409 if one is running. */
+  async startSync(signal?: AbortSignal): Promise<Sync> {
+    return this.sync("POST", "/v1/syncs", 202, signal);
+  }
+  /** Returns the running or most recent sync. Fails with status 404 if there is none. */
+  async latestSync(signal?: AbortSignal): Promise<Sync> {
+    return this.sync("GET", "/v1/syncs/latest", 200, signal);
+  }
   async createKey(name: string, scope: Scope, signal?: AbortSignal): Promise<CreatedKey> {
     const data = await this.request(
       "POST",
@@ -122,6 +161,16 @@ export class Client {
   async revokeKey(id: string, signal?: AbortSignal): Promise<void> {
     if (!idSchema.safeParse(id).success) throw new TypeError("Invalid key ID");
     await this.request("DELETE", "/v1/keys/" + id, 204, signal);
+  }
+  private async sync(
+    method: string,
+    path: string,
+    status: number,
+    signal?: AbortSignal,
+  ): Promise<Sync> {
+    const result = syncSchema.safeParse(await this.request(method, path, status, signal));
+    if (!result.success) throw new APIError(status);
+    return result.data;
   }
   private async request(
     method: string,

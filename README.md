@@ -62,3 +62,29 @@ An unknown RUC returns HTTP 404. Use the stable `code` to handle errors.
 
 A malformed RUC returns 400. Before the first successful sync, a valid lookup
 returns 503 with `Retry-After: 120` (seconds).
+
+## Start a sync
+
+The registry is synced on `SYNC_SCHEDULE`. To start a sync at any other time, use
+a key with `write` scope. It runs in the background.
+
+```sh
+curl -X POST -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/syncs
+```
+
+The API answers 202, or 409 if a sync is already running. Check its state with
+`read` scope at `GET /v1/syncs/latest`.
+
+```json
+{
+  "status": "succeeded",
+  "started_at": "2026-12-28T11:00:00Z",
+  "finished_at": "2026-12-28T11:05:12Z",
+  "rows_loaded": 18608609,
+  "rows_rejected": 1,
+  "error": null
+}
+```
+
+The status is `running`, `succeeded`, `unchanged` (SUNAT has not published a new
+file) or `failed`. A failed sync keeps the previous data.

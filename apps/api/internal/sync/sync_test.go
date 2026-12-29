@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
@@ -357,4 +358,91 @@ func TestNewIgnoresCorruptState(t *testing.T) {
 	if state, ok := job.Last(); ok {
 		t.Errorf("state = %+v", state)
 	}
+}
+
+func TestStart(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	release := make(chan struct{})
+	content := padronZip(t, "FIRST", 10)
+	job.downloader = downloaderFunc(func(context.Context, download.Version) ([]byte, download.Version, error) {
+		<-release
+		return content, v1, nil
+	})
+
+	state, err := job.Start(t.Context())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if last := checkState(t, job, StatusRunning, 0, 0); state != last {
+		t.Errorf("Start() = %+v, Last() = %+v", state, last)
+	}
+	// Neither kind of sync overlaps the one in the background.
+	if _, err := job.Start(t.Context()); !errors.Is(err, ErrRunning) {
+		t.Errorf("Start() error = %v, want %v", err, ErrRunning)
+	}
+	if err := job.Run(t.Context()); !errors.Is(err, ErrRunning) {
+		t.Errorf("Run() error = %v, want %v", err, ErrRunning)
+	}
+	close(release)
+	job.Wait()
+	checkState(t, job, StatusSucceeded, 10, 1)
+	checkName(t, store, "FIRST")
+
+	// A failed sync leaves the job ready for another one.
+	job.downloader = downloaderFunc(func(context.Context, download.Version) ([]byte, download.Version, error) {
+		return nil, download.Version{}, errors.New("network down")
+	})
+	for range 2 {
+		if _, err := job.Start(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		job.Wait()
+		checkState(t, job, StatusFailed, 0, 0)
+	}
+}
+
+func TestStartIsCancelledAndWaitedFor(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	job := newJob(t, openStore(t, path), path)
+	job.downloader = downloaderFunc(func(ctx context.Context, _ download.Version) ([]byte, download.Version, error) {
+		<-ctx.Done()
+		return nil, download.Version{}, ctx.Err()
+	})
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+
+	// Requests keep trying to start a sync while the API stops.
+	var clients sync.WaitGroup
+	stop := make(chan struct{})
+	for range 4 {
+		clients.Go(func() {
+			for {
+				select {
+				case <-stop:
+					return
+				default:
+				}
+				if _, err := job.Start(ctx); err != nil && !errors.Is(err, ErrRunning) && !errors.Is(err, context.Canceled) {
+					t.Errorf("Start() error = %v", err)
+				}
+			}
+		})
+	}
+	for {
+		if _, ok := job.Last(); ok {
+			break
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	job.Wait()
+	state := checkState(t, job, StatusFailed, 0, 0)
+	time.Sleep(20 * time.Millisecond)
+	if last, _ := job.Last(); last.StartedAt != state.StartedAt {
+		t.Error("a sync began after Wait returned")
+	}
+	close(stop)
+	clients.Wait()
 }

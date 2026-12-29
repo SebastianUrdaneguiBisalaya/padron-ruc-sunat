@@ -34,7 +34,7 @@ func setupRouter(t *testing.T) (http.Handler, *storage.Store, *keys.Store) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { store.Close() })
-	return NewRouter(store, registry), registry, store
+	return NewRouter(store, registry, nil), registry, store
 }
 
 func request(router http.Handler, method, path, token, body string) *httptest.ResponseRecorder {

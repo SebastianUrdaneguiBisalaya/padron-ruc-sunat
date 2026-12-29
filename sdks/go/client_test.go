@@ -98,3 +98,61 @@ func TestLookup(t *testing.T) {
 		}
 	}
 }
+
+func TestSyncs(t *testing.T) {
+	const running = `{"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"extra":1}`
+	const failed = `{"status":"failed","started_at":"2026-12-28T11:00:00Z","finished_at":"2026-12-28T11:05:00Z","rows_loaded":0,"rows_rejected":2,"error":"network down"}`
+	var posts atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/syncs":
+			switch posts.Add(1) {
+			case 1:
+				w.WriteHeader(202)
+				io.WriteString(w, running)
+			case 2:
+				w.WriteHeader(409)
+			default:
+				w.WriteHeader(503)
+			}
+		case "GET /v1/syncs/latest":
+			io.WriteString(w, failed)
+		default:
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	c := NewClient("writer", WithBaseURL(server.URL))
+	started := time.Date(2026, 12, 28, 11, 0, 0, 0, time.UTC)
+
+	s, err := c.StartSync(t.Context())
+	if err != nil || s.Status != SyncRunning || !s.StartedAt.Equal(started) || s.FinishedAt != nil || s.Error != nil {
+		t.Fatalf("start: %+v %v", s, err)
+	}
+	for _, status := range []int{409, 503} {
+		if _, err := c.StartSync(t.Context()); !errors.Is(err, &APIError{status}) {
+			t.Errorf("start: %v, want status %d", err, status)
+		}
+	}
+	if posts.Load() != 3 {
+		t.Errorf("requests = %d: a start was retried", posts.Load())
+	}
+	s, err = c.LatestSync(t.Context())
+	if err != nil || s.Status != SyncFailed || s.RowsRejected != 2 || s.FinishedAt == nil || s.Error == nil || *s.Error != "network down" {
+		t.Fatalf("latest: %+v %v", s, err)
+	}
+}
+
+func TestLatestSyncErrors(t *testing.T) {
+	for body, status := range map[string]int{"": 404, "{}": 200, `{"status":"other","started_at":"2026-12-28T11:00:00Z"}`: 200} {
+		server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			w.WriteHeader(status)
+			io.WriteString(w, body)
+		}))
+		_, err := NewClient("reader", WithBaseURL(server.URL)).LatestSync(t.Context())
+		server.Close()
+		if !errors.Is(err, &APIError{status}) {
+			t.Errorf("%q: %v, want status %d", body, err, status)
+		}
+	}
+}

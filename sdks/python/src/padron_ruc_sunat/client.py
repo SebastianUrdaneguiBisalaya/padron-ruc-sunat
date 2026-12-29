@@ -4,6 +4,7 @@ import asyncio
 import random
 import re
 import time
+from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
 
@@ -11,6 +12,7 @@ import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 Scope = Literal["read", "write"]
+SyncStatus = Literal["running", "succeeded", "unchanged", "failed"]
 T = TypeVar("T")
 _ID = r"^[0-9a-f]{32}$"
 
@@ -44,6 +46,20 @@ def _taxpayer(response: httpx.Response, ruc: str) -> Taxpayer:
     if row.ruc != ruc:
         raise APIError(response.status_code)
     return row
+
+
+class Sync(BaseModel):
+    """State of a registry sync."""
+
+    status: SyncStatus
+    started_at: datetime
+    finished_at: datetime | None
+    """None while the sync is running."""
+    rows_loaded: int = Field(ge=0)
+    """0 unless this sync replaced the data."""
+    rows_rejected: int = Field(ge=0)
+    error: str | None
+    """None unless the sync failed."""
 
 
 class Key(BaseModel):
@@ -149,6 +165,16 @@ class Client:
         response = self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
 
+    def start_sync(self) -> Sync:
+        """Start a sync in the background. Fails with status 409 if one is running."""
+        response = self._request("POST", 202, "/v1/syncs")
+        return _decode(response, TypeAdapter(Sync))
+
+    def latest_sync(self) -> Sync:
+        """Return the running or most recent sync. Fails with status 404 if there is none."""
+        response = self._request("GET", 200, "/v1/syncs/latest")
+        return _decode(response, TypeAdapter(Sync))
+
     def create_key(self, name: str, scope: Scope) -> CreatedKey:
         response = self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
         return _decode(response, TypeAdapter(CreatedKey))
@@ -220,6 +246,16 @@ class AsyncClient:
     async def lookup(self, ruc: str) -> Taxpayer:
         response = await self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
+
+    async def start_sync(self) -> Sync:
+        """Start a sync in the background. Fails with status 409 if one is running."""
+        response = await self._request("POST", 202, "/v1/syncs")
+        return _decode(response, TypeAdapter(Sync))
+
+    async def latest_sync(self) -> Sync:
+        """Return the running or most recent sync. Fails with status 404 if there is none."""
+        response = await self._request("GET", 200, "/v1/syncs/latest")
+        return _decode(response, TypeAdapter(Sync))
 
     async def create_key(self, name: str, scope: Scope) -> CreatedKey:
         response = await self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
