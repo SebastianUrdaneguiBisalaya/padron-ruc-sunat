@@ -17,7 +17,7 @@ const schema = z.object({
 /** Runtime settings of the MCP server. */
 export interface Config {
   port: number;
-  /** Address of the padron-ruc-sunat API. */
+  /** Address of the peru-ruc-lookup API. */
   apiUrl: string;
   allowedHosts: string[];
 }

@@ -3,7 +3,7 @@
   "configVersion": 1,
   "workspaces": {
     "": {
-      "name": "padron-ruc-sunat-monorepo",
+      "name": "peru-ruc-lookup-monorepo",
       "devDependencies": {
         "@types/bun": "catalog:",
         "husky": "catalog:",
@@ -13,11 +13,11 @@
       },
     },
     "apps/mcp": {
-      "name": "@padron-ruc-sunat/mcp",
+      "name": "@peru-ruc-lookup/mcp",
       "version": "0.1.0",
       "dependencies": {
         "@modelcontextprotocol/server": "catalog:",
-        "padron-ruc-sunat": "workspace:*",
+        "peru-ruc-lookup": "workspace:*",
         "zod": "catalog:",
       },
       "devDependencies": {
@@ -25,7 +25,7 @@
       },
     },
     "sdks/typescript": {
-      "name": "padron-ruc-sunat",
+      "name": "peru-ruc-lookup",
       "version": "0.1.0",
       "dependencies": {
         "zod": "catalog:",
@@ -127,7 +127,7 @@
 
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.100.0", "", { "os": "win32", "cpu": "x64" }, "sha512-SZuxZpXZpK80I6aLa4YzV3U7CQwTpaw9yMLa0Gf7MDxD+qO3TMFbM2yZtAdiF/4SR00rYQbJN0jeg6JHf2jxCQ=="],
 
-    "@padron-ruc-sunat/mcp": ["@padron-ruc-sunat/mcp@workspace:apps/mcp"],
+    "@peru-ruc-lookup/mcp": ["@peru-ruc-lookup/mcp@workspace:apps/mcp"],
 
     "@types/bun": ["@types/bun@1.5.0", "", { "dependencies": { "bun-types": "1.5.0" } }, "sha512-0M9ZFP/obsQnRCvch2JAtu4i4NOCs3Joij6C/vIeAnAql2Af90NZbgrFIOY/5KCZPQ0ModYyEfF6iCD95zsawQ=="],
 
@@ -193,7 +193,7 @@
 
     "oxlint": ["oxlint@1.100.0", "", { "optionalDependencies": { "@oxlint/binding-android-arm-eabi": "1.100.0", "@oxlint/binding-android-arm64": "1.100.0", "@oxlint/binding-darwin-arm64": "1.100.0", "@oxlint/binding-darwin-x64": "1.100.0", "@oxlint/binding-freebsd-x64": "1.100.0", "@oxlint/binding-linux-arm-gnueabihf": "1.100.0", "@oxlint/binding-linux-arm-musleabihf": "1.100.0", "@oxlint/binding-linux-arm64-gnu": "1.100.0", "@oxlint/binding-linux-arm64-musl": "1.100.0", "@oxlint/binding-linux-ppc64-gnu": "1.100.0", "@oxlint/binding-linux-riscv64-gnu": "1.100.0", "@oxlint/binding-linux-riscv64-musl": "1.100.0", "@oxlint/binding-linux-s390x-gnu": "1.100.0", "@oxlint/binding-linux-x64-gnu": "1.100.0", "@oxlint/binding-linux-x64-musl": "1.100.0", "@oxlint/binding-openharmony-arm64": "1.100.0", "@oxlint/binding-win32-arm64-msvc": "1.100.0", "@oxlint/binding-win32-ia32-msvc": "1.100.0", "@oxlint/binding-win32-x64-msvc": "1.100.0" }, "peerDependencies": { "oxlint-tsgolint": ">=7.0.2008", "vite-plus": "*" }, "optionalPeers": ["oxlint-tsgolint", "vite-plus"], "bin": { "oxlint": "bin/oxlint" } }, "sha512-H4qvhfPkVKiO5sA2WH3eE9u2fqd+222aNgyY4lAH7RxtantE5LC1XR47lS6nvD53OTFADyifrVwMB2/+GIiymA=="],
 
-    "padron-ruc-sunat": ["padron-ruc-sunat@workspace:sdks/typescript"],
+    "peru-ruc-lookup": ["peru-ruc-lookup@workspace:sdks/typescript"],
 
     "path-key": ["path-key@3.1.1", "", {}, "sha512-ojmeN0qd+y0jszEtoY48r0Peq5dwMEkIlCOu6Q5f41lfkswXuKtYrhgoTpLnyIcHm24Uhqx+5Tqm2InSwLhE6Q=="],
 

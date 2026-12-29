@@ -15,9 +15,9 @@ import (
 	"testing"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/storage"
 )
 
 // The header is Windows-1252, like the rest of the file.

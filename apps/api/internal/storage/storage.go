@@ -12,7 +12,7 @@ import (
 	"sync"
 	"syscall"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
 	_ "modernc.org/sqlite"
 )
 
@@ -82,7 +82,7 @@ func (s *Store) prepareWorkspace() error {
 	if err := syscall.Flock(int(work.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
 		return err
 	}
-	marker := filepath.Join(dir, ".padron-ruc-sunat-v1")
+	marker := filepath.Join(dir, ".peru-ruc-lookup-v1")
 	info, err := os.Lstat(marker)
 	if errors.Is(err, os.ErrNotExist) {
 		entries, err := os.ReadDir(dir)

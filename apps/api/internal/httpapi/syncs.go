@@ -8,7 +8,7 @@ import (
 	"net/http"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/sync"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/sync"
 )
 
 const (

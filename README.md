@@ -52,9 +52,9 @@ SQLite uses to build the index. The recommendations leave room for them and for 
 1. Download the Docker Compose file and the example configuration to a new directory:
 
    ```sh
-   mkdir padron-ruc-sunat && cd padron-ruc-sunat
-   curl -fsSLO https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/main/docker-compose.yml
-   curl -fsSL -o .env https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/main/.env.example
+   mkdir peru-ruc-lookup && cd peru-ruc-lookup
+   curl -fsSLO https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/main/docker-compose.yml
+   curl -fsSL -o .env https://raw.githubusercontent.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/main/.env.example
    ```
 
 2. Generate the owner key, and set it as `API_ADMIN_KEY` in `.env`:
@@ -287,14 +287,14 @@ Runs on Node.js 22 or later, Bun and Deno. Build the package with
 
 ```sh
 bun install --frozen-lockfile
-bun run --filter padron-ruc-sunat build
+bun run --filter peru-ruc-lookup build
 cd sdks/typescript && bun pm pack
 ```
 
-Then, in your project, run `npm install <path>/padron-ruc-sunat-0.1.0.tgz`.
+Then, in your project, run `npm install <path>/peru-ruc-lookup-0.1.0.tgz`.
 
 ```ts
-import { Client, NotFoundError } from "padron-ruc-sunat";
+import { Client, NotFoundError } from "peru-ruc-lookup";
 
 const client = new Client(process.env.API_KEY ?? "", {
   baseUrl: "http://127.0.0.1:8080",
@@ -314,13 +314,13 @@ try {
 Requires Python 3.10 or later.
 
 ```sh
-pip install "padron-ruc-sunat @ git+https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat.git#subdirectory=sdks/python"
+pip install "peru-ruc-lookup @ git+https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git#subdirectory=sdks/python"
 ```
 
 ```python
 import os
 
-from padron_ruc_sunat import Client, NotFoundError
+from peru_ruc_lookup import Client, NotFoundError
 
 with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
     try:
@@ -337,7 +337,7 @@ with Client(os.environ["API_KEY"], base_url="http://127.0.0.1:8080") as client:
 Requires Go 1.25 or later.
 
 ```sh
-go get github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go@main
+go get github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go@main
 ```
 
 ```go
@@ -350,15 +350,15 @@ import (
 	"log"
 	"os"
 
-	padronruc "github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/sdks/go"
+	peruruc "github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/sdks/go"
 )
 
 func main() {
-	client := padronruc.NewClient(os.Getenv("API_KEY"),
-		padronruc.WithBaseURL("http://127.0.0.1:8080"))
+	client := peruruc.NewClient(os.Getenv("API_KEY"),
+		peruruc.WithBaseURL("http://127.0.0.1:8080"))
 
 	taxpayer, err := client.Lookup(context.Background(), "20131312955")
-	if errors.Is(err, padronruc.ErrNotFound) {
+	if errors.Is(err, peruruc.ErrNotFound) {
 		fmt.Println("The RUC is not in the registry.")
 		return
 	}
@@ -399,7 +399,7 @@ To remove the server, run `docker compose down`, clear `COMPOSE_PROFILES` and ru
 | Stop the services and keep the data | `docker compose down` |
 | Update to the latest version | `docker compose pull`, then `docker compose up -d` |
 
-**Choose a version.** The [releases](https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/releases)
+**Choose a version.** The [releases](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/releases)
 list the changes of each version. To control when you update, set `IMAGE_VERSION` to one of
 them instead of `latest`.
 
@@ -437,7 +437,7 @@ hardware, see [Benchmarks](CONTRIBUTING.md#benchmarks).
 
 | | Local SQLite | Turso Cloud |
 | --- | --- | --- |
-| Status | Supported | Not supported. Evaluated and [postponed](https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/issues/11). |
+| Status | Supported | Not supported. Evaluated and [postponed](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues/11). |
 | Where the data is | One file on your server | Managed cloud database, plus a local copy to calculate the daily changes |
 | Cost | No database fees, only the disk of your server | Billed by plan and rows written |
 

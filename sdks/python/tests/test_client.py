@@ -6,7 +6,7 @@ from datetime import datetime, timezone
 
 import httpx
 import pytest
-from padron_ruc_sunat import (
+from peru_ruc_lookup import (
     APIError,
     AsyncClient,
     Client,

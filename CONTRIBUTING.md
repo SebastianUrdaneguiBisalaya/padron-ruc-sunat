@@ -26,8 +26,8 @@ You need:
 Fork the repository, clone your fork and install the dependencies:
 
 ```sh
-git clone https://github.com/<your-user>/padron-ruc-sunat.git
-cd padron-ruc-sunat
+git clone https://github.com/<your-user>/peru-ruc-lookup.git
+cd peru-ruc-lookup
 make install
 ```
 

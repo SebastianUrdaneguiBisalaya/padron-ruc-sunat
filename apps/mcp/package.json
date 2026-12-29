@@ -1,5 +1,5 @@
 {
-  "name": "@padron-ruc-sunat/mcp",
+  "name": "@peru-ruc-lookup/mcp",
   "version": "0.1.0",
   "private": true,
   "type": "module",
@@ -11,7 +11,7 @@
   },
   "dependencies": {
     "@modelcontextprotocol/server": "catalog:",
-    "padron-ruc-sunat": "workspace:*",
+    "peru-ruc-lookup": "workspace:*",
     "zod": "catalog:"
   },
   "devDependencies": {

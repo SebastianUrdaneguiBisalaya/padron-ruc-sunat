@@ -1,9 +1,9 @@
 # Root of the uv workspace: shared .venv, lockfile and tooling. Not published.
 [project]
-name = "padron-ruc-sunat-workspace"
+name = "peru-ruc-lookup-workspace"
 version = "0.0.0"
 requires-python = ">=3.10"
-dependencies = ["padron-ruc-sunat"]
+dependencies = ["peru-ruc-lookup"]
 
 [dependency-groups]
 dev = ["mypy==2.5.0", "pytest==9.2.0", "ruff==0.17.8"]
@@ -15,7 +15,7 @@ package = false
 members = ["sdks/python"]
 
 [tool.uv.sources]
-padron-ruc-sunat = { workspace = true }
+peru-ruc-lookup = { workspace = true }
 
 [tool.ruff]
 line-length = 100

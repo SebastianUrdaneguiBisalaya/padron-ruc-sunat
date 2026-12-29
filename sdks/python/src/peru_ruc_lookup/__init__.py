@@ -1,4 +1,4 @@
-"""Python SDK for the self-hosted padron-ruc-sunat API."""
+"""Python SDK for the self-hosted peru-ruc-lookup API."""
 
 from importlib.metadata import version
 
@@ -21,7 +21,7 @@ from .client import (
     UnauthorizedError,
 )
 
-__version__ = version("padron-ruc-sunat")
+__version__ = version("peru-ruc-lookup")
 
 __all__ = [
     "APIError",

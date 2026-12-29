@@ -1,4 +1,4 @@
-module github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat
+module github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup
 
 go 1.26.1
 

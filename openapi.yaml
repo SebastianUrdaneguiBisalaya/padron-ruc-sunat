@@ -1,6 +1,6 @@
 openapi: 3.1.0
 info:
-  title: Padrón RUC SUNAT
+  title: Peruvian RUC Lookup API
   version: 0.1.0
   description: |
     GET operations also accept HEAD. Protected responses use Cache-Control: no-store.

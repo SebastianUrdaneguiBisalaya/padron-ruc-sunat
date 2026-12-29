@@ -1,5 +1,5 @@
-import padron_ruc_sunat
+import peru_ruc_lookup
 
 
 def test_exposes_version() -> None:
-    assert padron_ruc_sunat.__version__
+    assert peru_ruc_lookup.__version__

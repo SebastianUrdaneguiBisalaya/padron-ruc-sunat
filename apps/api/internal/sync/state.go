@@ -8,7 +8,7 @@ import (
 	"os"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/download"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/download"
 )
 
 // Status is the stage or the outcome of a sync.

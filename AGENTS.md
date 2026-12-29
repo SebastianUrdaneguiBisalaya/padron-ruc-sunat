@@ -4,7 +4,7 @@ Instructions for coding agents working in this repository.
 
 ## Project
 
-`padron-ruc-sunat` is an open source, self-hosted microservice to look up Peruvian taxpayers by RUC.
+`peru-ruc-lookup` is an open source, self-hosted microservice to look up Peruvian taxpayers by RUC.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
@@ -143,7 +143,7 @@ Python:
 
 Go:
 
-- Package `padronruc`. `NewClient` takes functional options; methods take a context first.
+- Package `peruruc`. `NewClient` takes functional options; methods take a context first.
 - Errors work with `errors.Is` and `errors.As`. The client is safe for concurrent use.
 - Exported identifiers have doc comments. Prefer zero dependencies.
 
@@ -173,5 +173,5 @@ Pushing a tag releases the services or an SDK; ordinary pushes never publish.
 - npm and PyPI use **trusted publishing** (OIDC). Never add registry tokens to the repository.
 - The tag version must match the package manifest; the workflow checks it. For TypeScript, also update `VERSION` in `src/index.ts`.
 - The API and the MCP server share one version, because the MCP server depends on the API and they are deployed together. Before tagging, update it in `apps/mcp/package.json`, `apps/mcp/src/app.ts` and `openapi.yaml`; the workflow checks the three.
-- The image names, `ghcr.io/sebastianurdaneguibisalaya/padron-ruc-sunat-api` and `-mcp`, are public: do not rename them.
+- The image names, `ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-api` and `-mcp`, are public: do not rename them.
 - GitHub Actions are pinned to a commit SHA with the version in a comment.

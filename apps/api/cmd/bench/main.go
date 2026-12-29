@@ -7,7 +7,7 @@ import (
 	"os/signal"
 	"time"
 
-	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/benchmark"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/benchmark"
 )
 
 func main() {

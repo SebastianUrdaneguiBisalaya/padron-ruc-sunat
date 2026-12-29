@@ -47,7 +47,7 @@ jobs:
       packages: write
     env:
       # Image names must be lowercase, unlike the name of the repository.
-      IMAGE: ghcr.io/sebastianurdaneguibisalaya/padron-ruc-sunat
+      IMAGE: ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:

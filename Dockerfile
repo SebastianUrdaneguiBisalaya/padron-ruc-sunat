@@ -13,7 +13,7 @@ RUN CGO_ENABLED=0 GOOS=$TARGETOS GOARCH=$TARGETARCH \
 RUN mkdir /out/data
 
 FROM gcr.io/distroless/static-debian12:nonroot AS api
-LABEL org.opencontainers.image.source=https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat \
+LABEL org.opencontainers.image.source=https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup \
       org.opencontainers.image.licenses=MIT
 COPY --from=api-build /out/api /api
 COPY --from=api-build --chown=nonroot:nonroot /out/data /data
@@ -40,7 +40,7 @@ COPY sdks/typescript ./sdks/typescript
 RUN bun run build
 
 FROM oven/bun:1.4.2-alpine AS mcp
-LABEL org.opencontainers.image.source=https://github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat \
+LABEL org.opencontainers.image.source=https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup \
       org.opencontainers.image.licenses=MIT
 ENV NODE_ENV=production
 WORKDIR /app

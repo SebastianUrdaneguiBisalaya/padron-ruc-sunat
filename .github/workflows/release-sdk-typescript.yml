@@ -32,10 +32,10 @@ jobs:
         working-directory: sdks/typescript
         run: test "${GITHUB_REF_NAME##*/v}" = "$(jq -r .version package.json)"
       - run: bun install --frozen-lockfile --ignore-scripts
-      - run: bun run --filter padron-ruc-sunat typecheck
-      - run: bun run --filter padron-ruc-sunat test
-      - run: bun run --filter padron-ruc-sunat build
+      - run: bun run --filter peru-ruc-lookup typecheck
+      - run: bun run --filter peru-ruc-lookup test
+      - run: bun run --filter peru-ruc-lookup build
       # bun packs the tarball because npm does not resolve "catalog:" versions.
       - run: bun pm pack --destination "$RUNNER_TEMP"
         working-directory: sdks/typescript
-      - run: npm publish "$RUNNER_TEMP"/padron-ruc-sunat-*.tgz
+      - run: npm publish "$RUNNER_TEMP"/peru-ruc-lookup-*.tgz
