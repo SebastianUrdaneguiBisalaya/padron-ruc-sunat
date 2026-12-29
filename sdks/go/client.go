@@ -7,7 +7,6 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"errors"
-	"fmt"
 	"io"
 	"iter"
 	"math/rand/v2"
@@ -29,22 +28,29 @@ const (
 
 // Key contains public metadata for an active key.
 type Key struct {
-	ID    string `json:"id"`
-	Name  string `json:"name"`
-	Scope Scope  `json:"scope"`
+	// ID identifies the key for revocation.
+	ID string `json:"id"`
+	// Name is the label chosen when the key was created.
+	Name string `json:"name"`
+	// Scope sets the key's permissions.
+	Scope Scope `json:"scope"`
 }
 
 // CreatedKey includes the one-time credential.
 type CreatedKey struct {
+	// Key contains the public metadata.
 	Key
+	// Secret is the credential returned only at creation.
 	Secret string `json:"secret"`
 }
 
 // Client looks up taxpayers, runs syncs and manages keys. It is safe for concurrent use.
 type Client struct {
-	base, token string
-	timeout     time.Duration
-	http        *http.Client
+	base string
+	// token is a pointer so that printing the client does not show the key.
+	token   *string
+	timeout time.Duration
+	http    *http.Client
 }
 
 // Option customizes a client.
@@ -58,12 +64,15 @@ func WithBaseURL(base string) Option {
 // WithTimeout sets the timeout per attempt.
 func WithTimeout(d time.Duration) Option { return func(c *Client) { c.timeout = d } }
 
-// WithHTTPClient supplies the HTTP transport and client settings.
+// WithHTTPClient supplies the transport and client settings. Redirects are disabled.
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
-// NewClient configures bearer authentication.
+// NewClient uses token for bearer authentication. It defaults to
+// http://127.0.0.1:8080 and a ten-second timeout. GET and DELETE requests
+// make up to three attempts on network errors, HTTP 429 and 5xx responses.
+// WatchSync has its own reconnection policy.
 func NewClient(token string, opts ...Option) *Client {
-	c := &Client{"http://127.0.0.1:8080", token, 10 * time.Second, &http.Client{}}
+	c := &Client{"http://127.0.0.1:8080", &token, 10 * time.Second, &http.Client{}}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -73,54 +82,55 @@ func NewClient(token string, opts ...Option) *Client {
 	return c
 }
 
-// APIError reports an unexpected HTTP status or invalid success body.
-type APIError struct{ Status int }
-
-func (e *APIError) Error() string { return fmt.Sprintf("unexpected API response (HTTP %d)", e.Status) }
-
-// Is matches an API error by status.
-func (e *APIError) Is(target error) bool {
-	t, ok := target.(*APIError)
-	return ok && t.Status == e.Status
-}
-
-// NetworkError wraps a transport or response read failure.
-type NetworkError struct{ Err error }
-
-func (e *NetworkError) Error() string { return e.Err.Error() }
-func (e *NetworkError) Unwrap() error { return e.Err }
-
 func validID(id string) bool {
 	_, err := hex.DecodeString(id)
 	return len(id) == 32 && err == nil && strings.ToLower(id) == id
 }
+
 func (k Key) valid() bool {
 	return validID(k.ID) && k.Name != "" && (k.Scope == Read || k.Scope == Write)
 }
 
 // Taxpayer is a registry entry. Missing address and condition values are nil.
 type Taxpayer struct {
-	RUC        string  `json:"ruc"`
-	Name       string  `json:"name"`
-	Status     string  `json:"status"`
-	Condition  *string `json:"condition"`
-	Ubigeo     *string `json:"ubigeo"`
+	// RUC is the eleven-digit taxpayer identifier.
+	RUC string `json:"ruc"`
+	// Name is the taxpayer's registered name.
+	Name string `json:"name"`
+	// Status is the taxpayer status reported by SUNAT.
+	Status string `json:"status"`
+	// Condition describes the registered address status.
+	Condition *string `json:"condition"`
+	// Ubigeo is the geographic code, including leading zeros.
+	Ubigeo *string `json:"ubigeo"`
+	// StreetType identifies the kind of road.
 	StreetType *string `json:"street_type"`
+	// StreetName is the registered road name.
 	StreetName *string `json:"street_name"`
-	ZoneCode   *string `json:"zone_code"`
-	ZoneType   *string `json:"zone_type"`
-	Number     *string `json:"number"`
-	Interior   *string `json:"interior"`
-	Lot        *string `json:"lot"`
-	Apartment  *string `json:"apartment"`
-	Block      *string `json:"block"`
-	Kilometer  *string `json:"kilometer"`
+	// ZoneCode is the registered zone code.
+	ZoneCode *string `json:"zone_code"`
+	// ZoneType describes the zone.
+	ZoneType *string `json:"zone_type"`
+	// Number is the street number and may contain letters.
+	Number *string `json:"number"`
+	// Interior identifies a unit within the building.
+	Interior *string `json:"interior"`
+	// Lot is the lot identifier.
+	Lot *string `json:"lot"`
+	// Apartment is the apartment number.
+	Apartment *string `json:"apartment"`
+	// Block identifies the block.
+	Block *string `json:"block"`
+	// Kilometer is the distance marker along the road.
+	Kilometer *string `json:"kilometer"`
 }
 
 // Lookup returns the taxpayer registered under an eleven-digit RUC.
+// It returns ErrInvalidRUC for malformed input and matches ErrNotFound
+// when the registry has no entry for the RUC.
 func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
 	if len(ruc) != 11 || strings.Trim(ruc, "0123456789") != "" {
-		return Taxpayer{}, errors.New("invalid RUC")
+		return Taxpayer{}, ErrInvalidRUC
 	}
 	var data json.RawMessage
 	if err := c.do(ctx, "GET", "/v1/ruc/"+ruc, nil, 200, &data); err != nil {
@@ -128,12 +138,12 @@ func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
 	}
 	var taxpayer Taxpayer
 	if json.Unmarshal(data, &taxpayer) != nil || taxpayer.RUC != ruc || taxpayer.Name == "" || taxpayer.Status == "" {
-		return Taxpayer{}, &APIError{200}
+		return Taxpayer{}, &APIError{Status: 200}
 	}
 	// A missing property is invalid even when its value may be null.
 	var fields map[string]json.RawMessage
 	if err := json.Unmarshal(data, &fields); err != nil {
-		return Taxpayer{}, &APIError{200}
+		return Taxpayer{}, &APIError{Status: 200}
 	}
 	for _, field := range []string{
 		"ruc", "name", "status", "condition", "ubigeo", "street_type", "street_name",
@@ -141,7 +151,7 @@ func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
 		"number", "interior", "lot", "apartment", "block", "kilometer",
 	} {
 		if fields[field] == nil {
-			return Taxpayer{}, &APIError{200}
+			return Taxpayer{}, &APIError{Status: 200}
 		}
 	}
 	return taxpayer, nil
@@ -177,6 +187,7 @@ const (
 
 // SyncProgress is how far a running sync has got.
 type SyncProgress struct {
+	// Stage identifies the current step.
 	Stage SyncStage `json:"stage"`
 	// Percent is that of the stage, or nil when it cannot be measured.
 	Percent *float64 `json:"percent"`
@@ -185,18 +196,22 @@ type SyncProgress struct {
 	// BytesTotal is nil while the size of the file is unknown.
 	BytesTotal *int64 `json:"bytes_total"`
 	// RowsLoaded counts rows that lookups do not see until the sync succeeds.
-	RowsLoaded   int `json:"rows_loaded"`
+	RowsLoaded int `json:"rows_loaded"`
+	// RowsRejected counts invalid rows seen so far.
 	RowsRejected int `json:"rows_rejected"`
 }
 
 // Sync is the state of a registry sync.
 type Sync struct {
-	Status    SyncStatus `json:"status"`
-	StartedAt time.Time  `json:"started_at"`
+	// Status is the current state or final outcome.
+	Status SyncStatus `json:"status"`
+	// StartedAt is when the sync began.
+	StartedAt time.Time `json:"started_at"`
 	// FinishedAt is nil while the sync is running.
 	FinishedAt *time.Time `json:"finished_at"`
 	// RowsLoaded is 0 unless this sync replaced the data.
-	RowsLoaded   int `json:"rows_loaded"`
+	RowsLoaded int `json:"rows_loaded"`
+	// RowsRejected counts invalid rows in the sync.
 	RowsRejected int `json:"rows_rejected"`
 	// Error is nil unless the sync failed.
 	Error *string `json:"error"`
@@ -204,12 +219,39 @@ type Sync struct {
 	Progress *SyncProgress `json:"progress"`
 }
 
-func (s Sync) valid() bool {
+func (s *Sync) decode(data []byte) bool {
+	var fields map[string]json.RawMessage
+	if json.Unmarshal(data, s) != nil || json.Unmarshal(data, &fields) != nil ||
+		fields["finished_at"] == nil || fields["error"] == nil || fields["progress"] == nil ||
+		!validCount(fields["rows_loaded"], s.RowsLoaded) || !validCount(fields["rows_rejected"], s.RowsRejected) {
+		return false
+	}
+	if p := s.Progress; p != nil {
+		var progress map[string]json.RawMessage
+		if json.Unmarshal(fields["progress"], &progress) != nil ||
+			progress["percent"] == nil || progress["bytes_total"] == nil ||
+			!validCount(progress["bytes_received"], p.BytesReceived) ||
+			!validCount(progress["rows_loaded"], p.RowsLoaded) ||
+			!validCount(progress["rows_rejected"], p.RowsRejected) ||
+			(p.Percent != nil && (*p.Percent < 0 || *p.Percent > 100)) {
+			return false
+		}
+		switch p.Stage {
+		case SyncDownloading, SyncVerifying, SyncLoading, SyncIndexing:
+		default:
+			return false
+		}
+	}
 	switch s.Status {
 	case SyncRunning, SyncSucceeded, SyncUnchanged, SyncFailed:
 		return !s.StartedAt.IsZero() && (s.FinishedAt == nil) == (s.Status == SyncRunning)
 	}
 	return false
+}
+
+// JSON null and missing counts both decode as zero.
+func validCount[T int | int64](raw json.RawMessage, value T) bool {
+	return raw != nil && string(raw) != "null" && value >= 0
 }
 
 // StartSync starts a sync in the background. It needs a key with the Write scope
@@ -218,7 +260,7 @@ func (c *Client) StartSync(ctx context.Context) (Sync, error) {
 	return c.sync(ctx, "POST", "/v1/syncs", 202)
 }
 
-// LatestSync returns the running or most recent sync. It fails with status 404 if
+// LatestSync returns the running or most recent sync. Its error matches ErrNotFound if
 // there has been none.
 func (c *Client) LatestSync(ctx context.Context) (Sync, error) {
 	return c.sync(ctx, "GET", "/v1/syncs/latest", 200)
@@ -229,7 +271,7 @@ const watchAttempts = 5
 
 // WatchSync yields the state of the running sync about once per second, and ends
 // after yielding its final state. If no sync is running it yields only the most
-// recent one, and it fails with status 404 if there has been none.
+// recent one, and its error matches ErrNotFound if there has been none.
 //
 // It reconnects when the connection is cut, and gives up after 5 failures in a
 // row. An error is always the last thing it yields. The timeout of the client
@@ -237,6 +279,10 @@ const watchAttempts = 5
 func (c *Client) WatchSync(ctx context.Context) iter.Seq2[Sync, error] {
 	return func(yield func(Sync, error) bool) {
 		for failures := 0; ; {
+			if err := ctx.Err(); err != nil {
+				yield(Sync{}, err)
+				return
+			}
 			ended := false
 			wait, err := c.watch(ctx, func(s Sync) bool {
 				failures = 0
@@ -274,9 +320,9 @@ func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duratio
 	defer idle.Stop()
 	req, err := http.NewRequestWithContext(ctx, "GET", c.base+"/v1/syncs/latest/events", nil)
 	if err != nil {
-		return -1, err
+		return -1, &NetworkError{err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+*c.token)
 	req.Header.Set("Accept", "text/event-stream")
 	client := *c.http
 	client.Timeout = 0 // it would cut the stream
@@ -286,20 +332,28 @@ func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duratio
 	}
 	defer res.Body.Close()
 	if res.StatusCode != 200 {
-		return c.retryWait(res), &APIError{res.StatusCode}
+		return c.retryWait(res), c.responseError(res)
 	}
 
 	lines := bufio.NewScanner(res.Body)
 	lines.Buffer(nil, 1<<20)
+	var sawData, sawContent bool
 	for lines.Scan() {
+		if ctx.Err() != nil {
+			return 0, &NetworkError{ctx.Err()}
+		}
 		// The API sends each state in a single line.
 		data, ok := bytes.CutPrefix(lines.Bytes(), []byte("data:"))
 		if !ok {
+			if line := lines.Bytes(); len(line) > 0 && line[0] != ':' {
+				sawContent = true
+			}
 			continue
 		}
+		sawData = true
 		var state Sync
-		if json.Unmarshal(data, &state) != nil || !state.valid() {
-			return -1, &APIError{200}
+		if !state.decode(data) {
+			return -1, &APIError{Status: 200}
 		}
 		idle.Stop() // the caller may take its time
 		if !yield(state) {
@@ -309,18 +363,23 @@ func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duratio
 	}
 	err = lines.Err()
 	if err == nil {
+		// An empty connection can be retried. A page without events is invalid.
+		if sawContent && !sawData {
+			return -1, &APIError{Status: 200}
+		}
 		err = io.ErrUnexpectedEOF
 	}
 	return 0, &NetworkError{err}
 }
 
 func (c *Client) sync(ctx context.Context, method, path string, status int) (Sync, error) {
-	var result Sync
-	if err := c.do(ctx, method, path, nil, status, &result); err != nil {
+	var data json.RawMessage
+	if err := c.do(ctx, method, path, nil, status, &data); err != nil {
 		return Sync{}, err
 	}
-	if !result.valid() {
-		return Sync{}, &APIError{status}
+	var result Sync
+	if !result.decode(data) {
+		return Sync{}, &APIError{Status: status}
 	}
 	return result, nil
 }
@@ -336,7 +395,7 @@ func (c *Client) CreateKey(ctx context.Context, name string, scope Scope) (Creat
 		return CreatedKey{}, err
 	}
 	if !result.valid() || result.Secret == "" {
-		return CreatedKey{}, &APIError{201}
+		return CreatedKey{}, &APIError{Status: 201}
 	}
 	return result, nil
 }
@@ -348,11 +407,11 @@ func (c *Client) ListKeys(ctx context.Context) ([]Key, error) {
 		return nil, err
 	}
 	if list == nil {
-		return nil, &APIError{200}
+		return nil, &APIError{Status: 200}
 	}
 	for _, k := range list {
 		if !k.valid() {
-			return nil, &APIError{200}
+			return nil, &APIError{Status: 200}
 		}
 	}
 	return list, nil
@@ -368,8 +427,17 @@ func (c *Client) RevokeKey(ctx context.Context, id string) error {
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte, status int, out any) error {
 	for attempt := 0; ; attempt++ {
+		if err := ctx.Err(); err != nil {
+			return err
+		}
 		wait, err := c.attempt(ctx, method, path, body, status, out)
-		if err == nil || method == "POST" || attempt == 2 || wait < 0 {
+		if err == nil {
+			return nil
+		}
+		if ctx.Err() != nil {
+			return ctx.Err()
+		}
+		if method == "POST" || attempt == 2 || wait < 0 {
 			return err
 		}
 		delay := time.Duration(100<<attempt)*time.Millisecond + rand.N(100*time.Millisecond)
@@ -386,9 +454,9 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 	defer cancel()
 	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(body))
 	if err != nil {
-		return -1, err
+		return -1, &NetworkError{err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+*c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -398,7 +466,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 	}
 	defer res.Body.Close()
 	if res.StatusCode != status {
-		return c.retryWait(res), &APIError{res.StatusCode}
+		return c.retryWait(res), c.responseError(res)
 	}
 	if out != nil {
 		data, err := io.ReadAll(res.Body)
@@ -406,7 +474,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 			return 0, &NetworkError{err}
 		}
 		if json.Unmarshal(data, out) != nil {
-			return -1, &APIError{status}
+			return -1, &APIError{Status: status}
 		}
 	}
 	return 0, nil

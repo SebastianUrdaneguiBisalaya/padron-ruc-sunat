@@ -6,6 +6,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -66,7 +67,7 @@ func TestCreateFailures(t *testing.T) {
 		_, err := client.CreateKey(t.Context(), "demo", Write)
 		server.Close()
 		var network *NetworkError
-		if calls.Load() != 1 || (status == 0 && !errors.As(err, &network)) || (status != 0 && !errors.Is(err, &APIError{status})) {
+		if calls.Load() != 1 || (status == 0 && !errors.As(err, &network)) || (status != 0 && !errors.Is(err, &APIError{Status: status})) {
 			t.Fatalf("status %d: %v, attempts %d", status, err, calls.Load())
 		}
 	}
@@ -94,15 +95,15 @@ func TestLookup(t *testing.T) {
 		t.Fatalf("lookup: %+v %v", row, err)
 	}
 	for ruc, status := range map[string]int{"11111111111": 200, "99999999999": 404} {
-		if _, err := client.Lookup(t.Context(), ruc); !errors.Is(err, &APIError{status}) {
+		if _, err := client.Lookup(t.Context(), ruc); !errors.Is(err, &APIError{Status: status}) {
 			t.Errorf("lookup %s: %v", ruc, err)
 		}
 	}
 }
 
 func TestSyncs(t *testing.T) {
-	const running = `{"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"extra":1}`
-	const failed = `{"status":"failed","started_at":"2026-12-28T11:00:00Z","finished_at":"2026-12-28T11:05:00Z","rows_loaded":0,"rows_rejected":2,"error":"network down"}`
+	const running = `{"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"progress":null,"extra":1}`
+	const failed = `{"status":"failed","started_at":"2026-12-28T11:00:00Z","finished_at":"2026-12-28T11:05:00Z","rows_loaded":0,"rows_rejected":2,"error":"network down","progress":null}`
 	var posts atomic.Int32
 	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch r.Method + " " + r.URL.Path {
@@ -131,7 +132,7 @@ func TestSyncs(t *testing.T) {
 		t.Fatalf("start: %+v %v", s, err)
 	}
 	for _, status := range []int{409, 503} {
-		if _, err := c.StartSync(t.Context()); !errors.Is(err, &APIError{status}) {
+		if _, err := c.StartSync(t.Context()); !errors.Is(err, &APIError{Status: status}) {
 			t.Errorf("start: %v, want status %d", err, status)
 		}
 	}
@@ -152,7 +153,7 @@ func TestLatestSyncErrors(t *testing.T) {
 		}))
 		_, err := NewClient("reader", WithBaseURL(server.URL)).LatestSync(t.Context())
 		server.Close()
-		if !errors.Is(err, &APIError{status}) {
+		if !errors.Is(err, &APIError{Status: status}) {
 			t.Errorf("%q: %v, want status %d", body, err, status)
 		}
 	}
@@ -218,7 +219,14 @@ func TestWatchSyncErrors(t *testing.T) {
 		name   string
 		status int
 		body   string
-	}{{"no sync", 404, ""}, {"invalid state", 200, "data: {}\n\n"}} {
+	}{
+		{"no sync", 404, `{"code":"sync_not_found","message":"No sync."}`},
+		{"invalid state", 200, "data: {}\n\n"},
+		{"proxy page", 200, "<html>Unavailable</html>"},
+		{"invalid percent", 200, strings.Replace(watchRunning, "41.7", "101", 1)},
+		{"missing progress", 200, strings.Replace(watchDone, `,"progress":null`, "", 1)},
+		{"null count", 200, strings.Replace(watchDone, `"rows_loaded":10`, `"rows_loaded":null`, 1)},
+	} {
 		t.Run(tt.name, func(t *testing.T) {
 			server, connections := watchServer(t, func(_ int32, w http.ResponseWriter, _ *http.Request) {
 				w.WriteHeader(tt.status)
@@ -228,7 +236,10 @@ func TestWatchSyncErrors(t *testing.T) {
 			for _, err := range NewClient("reader", WithBaseURL(server.URL)).WatchSync(t.Context()) {
 				last = err
 			}
-			if !errors.Is(last, &APIError{tt.status}) || connections.Load() != 1 {
+			if tt.status == 404 && !errors.Is(last, ErrNotFound) {
+				t.Errorf("expected ErrNotFound, got %v", last)
+			}
+			if !errors.Is(last, &APIError{Status: tt.status}) || connections.Load() != 1 {
 				t.Errorf("error = %v after %d connections", last, connections.Load())
 			}
 		})
