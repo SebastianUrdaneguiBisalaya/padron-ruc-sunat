@@ -23,6 +23,8 @@ services:
       PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:-file:/data/padron.db}
       SYNC_WORKERS: ${SYNC_WORKERS:-4}
+      SYNC_SCHEDULE: "${SYNC_SCHEDULE:-0 6 * * *}"
+      SYNC_TIMEZONE: ${SYNC_TIMEZONE:-America/Lima}
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:

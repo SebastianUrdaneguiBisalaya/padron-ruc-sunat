@@ -4,6 +4,7 @@ go 1.26.1
 
 require (
 	github.com/go-playground/validator/v10 v10.30.6
+	github.com/robfig/cron/v3 v3.0.1
 	golang.org/x/text v0.43.0
 	modernc.org/sqlite v1.64.0
 )
