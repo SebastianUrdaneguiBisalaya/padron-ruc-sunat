@@ -1,11 +1,22 @@
 import asyncio
 import json
+import time
 from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timezone
 
 import httpx
 import pytest
-from padron_ruc_sunat import APIError, AsyncClient, Client, NetworkError, Sync, client
+from padron_ruc_sunat import (
+    APIError,
+    AsyncClient,
+    Client,
+    ForbiddenError,
+    InvalidRUCError,
+    NetworkError,
+    NotFoundError,
+    Sync,
+    UnauthorizedError,
+)
 
 
 def test_keys() -> None:
@@ -40,37 +51,164 @@ def test_keys() -> None:
     asyncio.run(run())
 
 
-@pytest.mark.parametrize("status", [401, 403, 503, 201, 0])
-def test_create_error(status: int) -> None:
+@pytest.fixture(params=[False, True], ids=["sync", "async"])
+def asynchronous(request: pytest.FixtureRequest) -> bool:
+    return bool(request.param)
+
+
+def call(
+    asynchronous: bool,
+    handle: Callable[[httpx.Request], httpx.Response],
+    operation: str,
+    ruc: str = "00123456789",
+) -> None:
+    transport = httpx.MockTransport(handle)
+    if not asynchronous:
+        with (
+            httpx.Client(transport=transport) as http,
+            Client("owner", base_url="http://mock/", timeout=3, http_client=http) as sdk,
+        ):
+            if operation == "lookup":
+                sdk.lookup(ruc)
+            elif operation == "create":
+                sdk.create_key("demo", "read")
+            elif operation == "delete":
+                sdk.revoke_key("a" * 32)
+            else:
+                sdk.list_keys()
+        return
+
+    async def run() -> None:
+        async with (
+            httpx.AsyncClient(transport=transport) as http,
+            AsyncClient("owner", base_url="http://mock/", timeout=3, http_client=http) as sdk,
+        ):
+            if operation == "lookup":
+                await sdk.lookup(ruc)
+            elif operation == "create":
+                await sdk.create_key("demo", "read")
+            elif operation == "delete":
+                await sdk.revoke_key("a" * 32)
+            else:
+                await sdk.list_keys()
+
+    asyncio.run(run())
+
+
+@pytest.mark.parametrize("ruc", ["123", "0123456789\uff10", "01234567890\n"])
+def test_invalid_ruc(asynchronous: bool, ruc: str) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        pytest.fail("Invalid RUC reached the server")
+
+    with pytest.raises(InvalidRUCError) as exc:
+        call(asynchronous, handle, "lookup", ruc)
+    assert isinstance(exc.value, ValueError)
+
+
+@pytest.mark.parametrize("stream", [False, True])
+@pytest.mark.parametrize(
+    ("status", "code", "error"),
+    [
+        (400, "invalid_ruc", InvalidRUCError),
+        (400, "invalid_key", APIError),
+        (401, None, UnauthorizedError),
+        (403, "forbidden", ForbiddenError),
+        (404, "sync_not_found", NotFoundError),
+        (404, "ruc_not_found", NotFoundError),
+        (404, "route_not_found", APIError),
+        (404, None, APIError),
+    ],
+)
+def test_http_error(
+    asynchronous: bool, stream: bool, status: int, code: str | None, error: type[Exception]
+) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        if code is None:
+            return httpx.Response(status, text="<html>proxy</html>")
+        return httpx.Response(status, json={"code": code, "message": "failed", "extra": 1})
+
+    with pytest.raises(error) as exc:
+        if stream:
+            watch(handle, asynchronous=asynchronous)
+        else:
+            call(asynchronous, handle, "lookup")
+    assert type(exc.value) is error
+    if isinstance(exc.value, APIError):
+        assert exc.value.status == status
+        assert exc.value.code == code
+        assert exc.value.message == ("failed" if code else None)
+
+
+@pytest.mark.parametrize("status", [201, 400, 403])
+def test_private_error_details(asynchronous: bool, status: int) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        body = {"code": "invalid_key", "secret": "private"}
+        if status == 403:
+            body["message"] = "owner private"
+        return httpx.Response(status, json=body)
+
+    with pytest.raises(APIError) as exc:
+        call(asynchronous, handle, "create")
+    error = exc.value
+    assert error.status == status
+    assert error.__context__ is None
+    if status != 403:
+        assert error.code is error.message is None
+    details = f"{error!r} {vars(error)}"
+    assert "owner" not in details and "private" not in details
+
+
+@pytest.fixture
+def delays(monkeypatch: pytest.MonkeyPatch) -> list[float]:
+    waits: list[float] = []
+
+    async def sleep(seconds: float) -> None:
+        waits.append(seconds)
+
+    monkeypatch.setattr(time, "sleep", waits.append)
+    monkeypatch.setattr(asyncio, "sleep", sleep)
+    return waits
+
+
+@pytest.mark.parametrize("operation", ["list", "delete"])
+def test_retry(asynchronous: bool, delays: list[float], operation: str) -> None:
+    responses = iter(
+        [
+            httpx.Response(429, headers={"Retry-After": "2"}),
+            httpx.Response(503),
+            httpx.Response(204) if operation == "delete" else httpx.Response(200, json=[]),
+        ]
+    )
+    call(asynchronous, lambda req: next(responses), operation)
+    assert len(delays) == 2 and delays[0] == 2 and 0.2 <= delays[1] <= 0.31
+
+
+@pytest.mark.parametrize(("operation", "attempts"), [("list", 3), ("delete", 3), ("create", 1)])
+@pytest.mark.parametrize("failure", [httpx.ConnectError, httpx.ReadTimeout, None])
+def test_retry_limit(
+    asynchronous: bool,
+    delays: list[float],
+    operation: str,
+    attempts: int,
+    failure: type[httpx.RequestError] | None,
+) -> None:
     calls = 0
 
     def handle(req: httpx.Request) -> httpx.Response:
         nonlocal calls
         calls += 1
-        if not status:
-            raise httpx.ReadTimeout("timeout")
-        return httpx.Response(status)
+        assert req.url.host == "mock" and req.extensions["timeout"]["read"] == 3
+        if failure:
+            raise failure("failed")
+        return httpx.Response(503, json={"code": "no_data", "message": "Try later"})
 
-    with (
-        httpx.Client(transport=httpx.MockTransport(handle)) as http,
-        Client("owner", http_client=http) as client,
-        pytest.raises(APIError if status else NetworkError) as exc,
-    ):
-        client.create_key("demo", "read")
-    if isinstance(exc.value, APIError):
-        assert exc.value.status == status
-    assert calls == 1
-
-
-def test_retry() -> None:
-    responses = iter(
-        [httpx.Response(429, headers={"Retry-After": "0"}), httpx.Response(200, json=[])]
-    )
-    with (
-        httpx.Client(transport=httpx.MockTransport(lambda req: next(responses))) as http,
-        Client("owner", http_client=http) as client,
-    ):
-        assert client.list_keys() == []
+    with pytest.raises(NetworkError if failure else APIError) as exc:
+        call(asynchronous, handle, operation)
+    assert calls == attempts and len(delays) == attempts - 1
+    if failure:
+        assert isinstance(exc.value.__cause__, failure)
+    else:
+        assert isinstance(exc.value, APIError) and exc.value.code == "no_data"
 
 
 def test_lookup() -> None:
@@ -107,7 +245,7 @@ def test_lookup() -> None:
         row = client.lookup("00123456789")
         assert row.street_name == "LAS NUBES" and row.lot is None
         assert "extra" not in row.model_dump()
-        with pytest.raises(APIError) as exc:
+        with pytest.raises(NotFoundError) as exc:
             client.lookup("99999999999")
         assert exc.value.status == 404
 
@@ -117,7 +255,7 @@ def test_lookup() -> None:
             AsyncClient("reader", http_client=http) as client,
         ):
             assert await client.lookup("00123456789") == row
-            with pytest.raises(APIError) as exc:
+            with pytest.raises(NotFoundError) as exc:
                 await client.lookup("99999999999")
             assert exc.value.status == 404
 
@@ -203,7 +341,17 @@ def test_latest_sync_error(status: int, body: dict[str, str]) -> None:
     assert exc.value.status == status
 
 
-def event(status: str) -> bytes:
+@pytest.mark.parametrize("change", [{"percent": 101}, {"rows_loaded": "7"}])
+def test_invalid_progress(asynchronous: bool, change: dict[str, object]) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        return httpx.Response(200, content=event("running", **change))
+
+    with pytest.raises(APIError) as exc:
+        watch(handle, asynchronous=asynchronous)
+    assert exc.value.status == 200
+
+
+def event(status: str, **progress: object) -> bytes:
     running = status == "running"
     state = {
         "status": status,
@@ -212,7 +360,7 @@ def event(status: str) -> bytes:
         "rows_loaded": 0 if running else 10,
         "rows_rejected": 0,
         "error": None,
-        "progress": PROGRESS if running else None,
+        "progress": {**PROGRESS, **progress} if running else None,
     }
     return b"data: " + json.dumps(state).encode() + b"\n\n"
 
@@ -248,14 +396,7 @@ def watch(handle: Callable[[httpx.Request], httpx.Response], *, asynchronous: bo
     return asyncio.run(run())
 
 
-@pytest.fixture
-def no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
-    delay = client._watch_delay
-    monkeypatch.setattr(client, "_watch_delay", lambda *args: delay(*args) * 0)
-
-
-@pytest.mark.usefixtures("no_delay")
-@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.usefixtures("delays")
 def test_watch_sync_reconnects(asynchronous: bool) -> None:
     responses = iter(
         [
@@ -278,8 +419,7 @@ def test_watch_sync_reconnects(asynchronous: bool) -> None:
     assert next(responses, None) is None
 
 
-@pytest.mark.usefixtures("no_delay")
-@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.usefixtures("delays")
 @pytest.mark.parametrize(
     ("status", "body", "error", "connections"),
     [
@@ -304,3 +444,13 @@ def test_watch_sync_error(
     if isinstance(exc.value, APIError):
         assert exc.value.status == status
     assert calls == connections
+
+
+def test_watch_timeout(asynchronous: bool, delays: list[float]) -> None:
+    def handle(req: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("timeout")
+
+    with pytest.raises(NetworkError) as exc:
+        watch(handle, asynchronous=asynchronous)
+    assert isinstance(exc.value.__cause__, httpx.ReadTimeout)
+    assert len(delays) == 4
