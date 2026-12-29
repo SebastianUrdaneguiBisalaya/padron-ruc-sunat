@@ -47,6 +47,7 @@ Measured on the file of 2026-12-28:
 - Generated around 02:40 Lima time. The server sends `ETag` and `Last-Modified`: use them to skip unchanged files.
 - Pipe-delimited with a trailing pipe (16 fields, the last one empty), LF line endings, no quoting: a `"` is a literal character.
 - Single-byte encoding, **not UTF-8**. Bytes `0x91`-`0x97` are present, so decode as Windows-1252, not ISO-8859-1.
+- About 300 rows mix in UTF-8 text: 102 as raw bytes (`0xC3 0x91` for `Ñ`), 5 of them encoded twice, and some 200 with `Ñ` written as `0xC3` plus the HTML entity `&#145;`. The parser repairs them, reading as UTF-8 only the sequences that start with `0xC2` or `0xC3`; others, such as `0xD1 0xB4` (`Ñ´`), are real Windows-1252 text.
 - No duplicate RUCs. Rows are **not** sorted by RUC.
 
 | # | Source column | Field | Rows with a value | Nullable |
@@ -73,12 +74,12 @@ Pitfalls:
 - `DEPARTAMENTO` is the apartment number, not the region. The region comes from `ubigeo`.
 - Every column is text. `number` holds values such as `S/N`, and `ubigeo` has leading zeros.
 - Status and condition are truncated to 20 characters by SUNAT (`BAJA PROV. POR OFICI`). Store them as they come; do not model them as a closed enum.
-- 5 rows have 17 fields because a value contains a pipe, in 3 of them the name. Splitting blindly shifts their columns.
+- A backslash escapes the next character: `\|` is a pipe inside a value, `\\` a backslash and `\ ` a blank value. 5 rows contain an escaped pipe, in 3 of them the name. Splitting blindly gives them 17 fields and shifts their columns.
 - 27 RUCs start with `00`, one is not numeric, and 4 numeric ones fail the check digit. A bad row must be counted and reported, and must not abort the sync.
 
 ## Design decisions
 
-- **Storage.** `DATABASE_URL` selects a local SQLite file or a Turso Cloud database. Drivers: `modernc.org/sqlite` for local files and `github.com/tursodatabase/libsql-client-go` for Turso. Both avoid CGO, which keeps the image static.
+- **Storage.** `DATABASE_URL` selects a local SQLite file or a Turso Cloud database. Drivers: `modernc.org/sqlite` for local files and `turso.tech/database/tursogo` for Turso (`libsql-client-go` is deprecated). Neither needs CGO, but `tursogo` loads a native library: once it is added, the binary is dynamically linked and the runtime image needs glibc instead of `distroless/static`.
 - **Full replacement.** Each sync loads the whole file next to the live data, in a new file or table. Only when the load has finished and passed its checks (plausible row count, no read errors) do lookups switch to it, and only then is the previous data deleted. A failed sync discards the new data and leaves the live data untouched. Disk space must allow for both copies.
 - **Concurrency.** SQLite allows one writer at a time, so parallel inserts do not make a local load faster. Use a bounded pipeline: one reader, `SYNC_WORKERS` parsers, one writer with large transactions. Bounded channels keep memory flat. Never run two syncs at once.
 - **Turso cost.** Turso bills rows written: one full load is about 18.6 million, above the 10 million per month of the free plan. Document it wherever Turso is mentioned, and check current pricing first.
