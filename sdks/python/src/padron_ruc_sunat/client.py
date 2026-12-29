@@ -22,6 +22,8 @@ _WATCH_ATTEMPTS = 5
 
 
 class Taxpayer(BaseModel):
+    """A registry entry. RUC and address fields preserve leading zeros."""
+
     ruc: str = Field(pattern=r"^[0-9]{11}$")
     name: str = Field(min_length=1)
     status: str = Field(min_length=1)
@@ -40,15 +42,15 @@ class Taxpayer(BaseModel):
 
 
 def _lookup_path(ruc: str) -> str:
-    if not re.fullmatch(r"[0-9]{11}", ruc):
-        raise ValueError("Invalid RUC")
+    if not isinstance(ruc, str) or not re.fullmatch(r"[0-9]{11}", ruc):
+        raise InvalidRUCError("Invalid RUC")
     return "/v1/ruc/" + ruc
 
 
 def _taxpayer(response: httpx.Response, ruc: str) -> Taxpayer:
     row = _decode(response, TypeAdapter(Taxpayer))
     if row.ruc != ruc:
-        raise APIError(response.status_code)
+        raise _response_error(response)
     return row
 
 
@@ -56,7 +58,7 @@ class SyncProgress(BaseModel):
     """How far a running sync has got."""
 
     stage: SyncStage
-    percent: float | None
+    percent: float | None = Field(ge=0, le=100)
     """Of the stage. None when it cannot be measured."""
     bytes_received: int = Field(ge=0)
     """It goes back if the download has to start again."""
@@ -84,30 +86,89 @@ class Sync(BaseModel):
 
 
 class Key(BaseModel):
+    """An issued key without its secret."""
+
     id: str = Field(pattern=_ID)
     name: str = Field(min_length=1)
     scope: Scope
 
 
 class CreatedKey(Key):
+    """A new key whose secret is available only at creation."""
+
     secret: str = Field(min_length=1, repr=False)
 
 
 class APIError(Exception):
-    def __init__(self, status: int) -> None:
+    """Unexpected status or invalid response. Missing error details are None."""
+
+    def __init__(self, status: int, code: str | None = None, message: str | None = None) -> None:
         self.status = status
+        self.code = code
+        self.message = message
         super().__init__(f"Unexpected API response (HTTP {status})")
 
 
+class UnauthorizedError(APIError):
+    """The API rejected the credential (401)."""
+
+
+class ForbiddenError(APIError):
+    """The key lacks the required scope (403)."""
+
+
+class NotFoundError(APIError):
+    """The registry has no matching taxpayer or no sync has run yet (404)."""
+
+
+class InvalidRUCError(ValueError):
+    """The RUC is malformed or the API rejected it as invalid."""
+
+
 class NetworkError(Exception):
-    pass
+    """The connection failed or timed out. See __cause__ for the HTTPX error."""
+
+
+class _ErrorBody(BaseModel):
+    code: str
+    message: str = Field(min_length=1)
+    secret: object = None
+
+
+def _response_error(response: httpx.Response) -> APIError | InvalidRUCError:
+    status = response.status_code
+    code = message = None
+    try:
+        body = _ErrorBody.model_validate_json(response.content)
+    except ValidationError:
+        pass
+    else:
+        # Do not expose credentials echoed by a server or proxy.
+        key = response.request.headers.get("Authorization", "").removeprefix("Bearer ")
+        code, message = body.code, body.message
+        for secret in (key, body.secret):
+            if isinstance(secret, str) and secret:
+                code = code.replace(secret, "[redacted]")
+                message = message.replace(secret, "[redacted]")
+
+    if status == 400 and code == "invalid_ruc":
+        return InvalidRUCError("Invalid RUC")
+    if status == 401:
+        return UnauthorizedError(status, code, message)
+    if status == 403:
+        return ForbiddenError(status, code, message)
+    if status == 404 and code in ("ruc_not_found", "sync_not_found"):
+        return NotFoundError(status, code, message)
+    return APIError(status, code, message)
 
 
 def _decode(response: httpx.Response, adapter: TypeAdapter[T]) -> T:
     try:
-        return adapter.validate_json(response.content)
+        return adapter.validate_json(response.content, strict=True)
     except ValidationError:
-        raise APIError(response.status_code) from None
+        # Raise outside the handler so validation inputs cannot leak through __context__.
+        pass
+    raise _response_error(response)
 
 
 def _key_path(key_id: str) -> str:
@@ -131,16 +192,17 @@ def _event(line: str) -> Sync | None:
     if not line.startswith("data:"):
         return None
     try:
-        return Sync.model_validate_json(line[5:])
+        return Sync.model_validate_json(line[5:], strict=True)
     except ValidationError:
-        raise APIError(200) from None
+        pass
+    raise APIError(200)
 
 
-def _watch_wait(response: httpx.Response, timeout: float) -> float:
+def _watch_wait(response: httpx.Response, timeout: float, error: Exception) -> float:
     """Return how long to wait before connecting again, or raise if it would not help."""
     wait = _retry_after(response)
     if wait > timeout or (response.status_code != 429 and not response.is_server_error):
-        raise APIError(response.status_code)
+        raise error
     return wait
 
 
@@ -151,6 +213,13 @@ def _watch_delay(failures: int, wait: float, error: Exception) -> float:
 
 
 class Client:
+    """Use `with Client(api_key) as client` for automatic cleanup.
+
+    Supply a bearer key and optionally a base URL and timeout in seconds.
+    A supplied HTTPX client stays open. GET and DELETE try up to three times
+    on network failures, 429 and 5xx. POST runs once. Streaming has its own policy.
+    """
+
     def __init__(
         self,
         api_key: str,
@@ -172,6 +241,7 @@ class Client:
         self.close()
 
     def close(self) -> None:
+        """Close the HTTP client if the SDK created it."""
         if self._owns_client:
             self._http.close()
 
@@ -202,11 +272,12 @@ class Client:
                     or wait > self._timeout
                     or (response.status_code != 429 and not response.is_server_error)
                 ):
-                    raise APIError(response.status_code)
+                    raise _response_error(response)
             time.sleep(max(wait, 0.1 * 2**attempt + random.random() * 0.1))
         raise AssertionError("Unreachable")
 
     def lookup(self, ruc: str) -> Taxpayer:
+        """Look up eleven ASCII digits. Raises NotFoundError for an absent RUC."""
         response = self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
 
@@ -216,15 +287,15 @@ class Client:
         return _decode(response, TypeAdapter(Sync))
 
     def latest_sync(self) -> Sync:
-        """Return the running or most recent sync. Fails with status 404 if there is none."""
+        """Return the latest sync. Raises NotFoundError if no sync has run."""
         response = self._request("GET", 200, "/v1/syncs/latest")
         return _decode(response, TypeAdapter(Sync))
 
     def watch_sync(self) -> Generator[Sync, None, None]:
         """Yield the state of the running sync about once per second, until its final state.
 
-        If no sync is running it yields only the most recent one, and it fails with
-        status 404 if there is none. It reconnects when the connection is cut, and
+        If no sync is running it yields only the most recent one, and it raises
+        NotFoundError if there is none. It reconnects when the connection is cut, and
         gives up after 5 failures in a row. The timeout applies to the wait for each
         state, not to the whole call.
         """
@@ -250,8 +321,9 @@ class Client:
                             if sync.status != "running":
                                 return
                     else:
-                        error = APIError(response.status_code)
-                        wait = _watch_wait(response, self._timeout)
+                        response.read()
+                        error = _response_error(response)
+                        wait = _watch_wait(response, self._timeout, error)
             except httpx.RequestError as exc:
                 error = NetworkError("Request failed")
                 error.__cause__ = exc
@@ -259,18 +331,28 @@ class Client:
             time.sleep(_watch_delay(failures, wait, error))
 
     def create_key(self, name: str, scope: Scope) -> CreatedKey:
+        """Create a key as admin. Save its secret before discarding the result."""
         response = self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
         return _decode(response, TypeAdapter(CreatedKey))
 
     def list_keys(self) -> list[Key]:
+        """List active keys without secrets in creation order. Requires admin."""
         response = self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 
     def revoke_key(self, key_id: str) -> None:
+        """Revoke a key as admin. An absent key also counts as success."""
         self._request("DELETE", 204, _key_path(key_id))
 
 
 class AsyncClient:
+    """Use `async with AsyncClient(api_key) as client` for automatic cleanup.
+
+    Supply a bearer key and optionally a base URL and timeout in seconds.
+    A supplied HTTPX client stays open. GET and DELETE try up to three times
+    on network failures, 429 and 5xx. POST runs once. Streaming has its own policy.
+    """
+
     def __init__(
         self,
         api_key: str,
@@ -292,6 +374,7 @@ class AsyncClient:
         await self.aclose()
 
     async def aclose(self) -> None:
+        """Close the HTTP client if the SDK created it."""
         if self._owns_client:
             await self._http.aclose()
 
@@ -322,11 +405,12 @@ class AsyncClient:
                     or wait > self._timeout
                     or (response.status_code != 429 and not response.is_server_error)
                 ):
-                    raise APIError(response.status_code)
+                    raise _response_error(response)
             await asyncio.sleep(max(wait, 0.1 * 2**attempt + random.random() * 0.1))
         raise AssertionError("Unreachable")
 
     async def lookup(self, ruc: str) -> Taxpayer:
+        """Look up eleven ASCII digits. Raises NotFoundError for an absent RUC."""
         response = await self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
 
@@ -336,15 +420,15 @@ class AsyncClient:
         return _decode(response, TypeAdapter(Sync))
 
     async def latest_sync(self) -> Sync:
-        """Return the running or most recent sync. Fails with status 404 if there is none."""
+        """Return the latest sync. Raises NotFoundError if no sync has run."""
         response = await self._request("GET", 200, "/v1/syncs/latest")
         return _decode(response, TypeAdapter(Sync))
 
     async def watch_sync(self) -> AsyncGenerator[Sync, None]:
         """Yield the state of the running sync about once per second, until its final state.
 
-        If no sync is running it yields only the most recent one, and it fails with
-        status 404 if there is none. It reconnects when the connection is cut, and
+        If no sync is running it yields only the most recent one, and it raises
+        NotFoundError if there is none. It reconnects when the connection is cut, and
         gives up after 5 failures in a row. The timeout applies to the wait for each
         state, not to the whole call.
         """
@@ -370,8 +454,9 @@ class AsyncClient:
                             if sync.status != "running":
                                 return
                     else:
-                        error = APIError(response.status_code)
-                        wait = _watch_wait(response, self._timeout)
+                        await response.aread()
+                        error = _response_error(response)
+                        wait = _watch_wait(response, self._timeout, error)
             except httpx.RequestError as exc:
                 error = NetworkError("Request failed")
                 error.__cause__ = exc
@@ -379,12 +464,15 @@ class AsyncClient:
             await asyncio.sleep(_watch_delay(failures, wait, error))
 
     async def create_key(self, name: str, scope: Scope) -> CreatedKey:
+        """Create a key as admin. Save its secret before discarding the result."""
         response = await self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
         return _decode(response, TypeAdapter(CreatedKey))
 
     async def list_keys(self) -> list[Key]:
+        """List active keys without secrets in creation order. Requires admin."""
         response = await self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 
     async def revoke_key(self, key_id: str) -> None:
+        """Revoke a key as admin. An absent key also counts as success."""
         await self._request("DELETE", 204, _key_path(key_id))
