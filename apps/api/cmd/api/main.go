@@ -17,6 +17,7 @@ import (
 
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/config"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/httpapi"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/keys"
 	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
 )
 
@@ -53,10 +54,15 @@ func serve(ctx context.Context, cfg config.Config) error {
 		return fmt.Errorf("open storage: %w", err)
 	}
 	defer store.Close()
+	keyStore, err := keys.Open(ctx, cfg.DatabasePath, cfg.AdminKey)
+	if err != nil {
+		return fmt.Errorf("open API keys: %w", err)
+	}
+	defer keyStore.Close()
 
 	server := &http.Server{
 		Addr:              fmt.Sprintf(":%d", cfg.Port),
-		Handler:           httpapi.NewRouter(),
+		Handler:           httpapi.NewRouter(keyStore),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,

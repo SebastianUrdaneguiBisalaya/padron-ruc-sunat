@@ -19,7 +19,9 @@ func TestDatabaseURL(t *testing.T) {
 		{"https://secret%", ""},
 	} {
 		t.Run(tt.raw, func(t *testing.T) {
-			cfg, err := Load(func(key string) string { return map[string]string{"DATABASE_URL": tt.raw}[key] })
+			cfg, err := Load(func(key string) string {
+				return map[string]string{"DATABASE_URL": tt.raw, "API_ADMIN_KEY": strings.Repeat("a", 32)}[key]
+			})
 			if tt.path == "" {
 				if err == nil || !strings.Contains(err.Error(), "DATABASE_URL") || strings.Contains(err.Error(), "secret") {
 					t.Fatalf("unexpected error: %v", err)
@@ -45,7 +47,9 @@ func TestLoad(t *testing.T) {
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
-			cfg, err := Load(func(key string) string { return map[string]string{"PORT": tt.port}[key] })
+			cfg, err := Load(func(key string) string {
+				return map[string]string{"PORT": tt.port, "API_ADMIN_KEY": strings.Repeat("a", 32)}[key]
+			})
 			if (err != nil) != tt.wantErr {
 				t.Fatalf("Load() error = %v, wantErr %v", err, tt.wantErr)
 			}
@@ -53,5 +57,19 @@ func TestLoad(t *testing.T) {
 				t.Errorf("Port = %d, want %d", cfg.Port, tt.want)
 			}
 		})
+	}
+}
+
+func TestAdminKey(t *testing.T) {
+	for _, secret := range []string{"", strings.Repeat("s", 31), strings.Repeat(" ", 32)} {
+		_, err := Load(func(key string) string {
+			if key == "API_ADMIN_KEY" {
+				return secret
+			}
+			return ""
+		})
+		if err == nil || !strings.Contains(err.Error(), "API_ADMIN_KEY") || (secret != "" && strings.Contains(err.Error(), secret)) {
+			t.Fatalf("unexpected error: %v", err)
+		}
 	}
 }

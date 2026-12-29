@@ -28,6 +28,7 @@ func TestHealthcheckWhileStorageIsOpen(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Setenv("PORT", port)
+	t.Setenv("API_ADMIN_KEY", "0123456789abcdef0123456789abcdef")
 	t.Setenv("DATABASE_URL", "file:"+path)
 	if err := run([]string{"healthcheck"}); err != nil {
 		t.Fatal(err)

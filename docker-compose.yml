@@ -22,6 +22,7 @@ services:
     environment:
       PORT: "8080"
       DATABASE_URL: ${DATABASE_URL:-file:/data/padron.db}
+      API_ADMIN_KEY: ${API_ADMIN_KEY:?Set API_ADMIN_KEY in .env}
     ports:
       - "${BIND_ADDRESS:-127.0.0.1}:${API_PORT:-8080}:8080"
     volumes:

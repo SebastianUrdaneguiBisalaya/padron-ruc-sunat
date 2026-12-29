@@ -2,6 +2,17 @@
 
 from importlib.metadata import version
 
+from .client import APIError, AsyncClient, Client, CreatedKey, Key, NetworkError, Scope
+
 __version__ = version("padron-ruc-sunat")
 
-__all__ = ["__version__"]
+__all__ = [
+    "APIError",
+    "AsyncClient",
+    "Client",
+    "CreatedKey",
+    "Key",
+    "NetworkError",
+    "Scope",
+    "__version__",
+]

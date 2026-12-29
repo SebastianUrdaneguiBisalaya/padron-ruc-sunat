@@ -16,6 +16,7 @@ var validate = validator.New(validator.WithRequiredStructEnabled())
 type Config struct {
 	Port         int `validate:"min=1,max=65535"`
 	DatabasePath string
+	AdminKey     string
 }
 
 // Load reads the configuration through getenv, usually os.Getenv.
@@ -47,6 +48,10 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	if err := validate.Struct(cfg); err != nil {
 		return Config{}, fmt.Errorf("validate config: %w", err)
+	}
+	cfg.AdminKey = getenv("API_ADMIN_KEY")
+	if validate.Var(cfg.AdminKey, "min=32,printascii") != nil || strings.Contains(cfg.AdminKey, " ") {
+		return Config{}, fmt.Errorf("API_ADMIN_KEY must contain at least 32 printable ASCII characters without spaces")
 	}
 	return cfg, nil
 }
