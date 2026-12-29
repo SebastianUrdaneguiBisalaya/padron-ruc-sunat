@@ -30,8 +30,11 @@ type APIError struct {
 	Message string
 }
 
-// Error describes the response without printing server-supplied text.
+// Error includes the code and message of the API, if any.
 func (e *APIError) Error() string {
+	if e.Code != "" {
+		return fmt.Sprintf("API error (HTTP %d, %s): %s", e.Status, e.Code, e.Message)
+	}
 	return fmt.Sprintf("unexpected API response (HTTP %d)", e.Status)
 }
 
@@ -63,7 +66,7 @@ func (c *Client) responseError(res *http.Response) error {
 	if err != nil || len(data) > limit || json.Unmarshal(data, &body) != nil || body.Code == "" || body.Message == "" {
 		return api
 	}
-	for _, secret := range []string{c.token, body.Secret} {
+	for _, secret := range []string{*c.token, body.Secret} {
 		if secret != "" {
 			body.Code = strings.ReplaceAll(body.Code, secret, "[redacted]")
 			body.Message = strings.ReplaceAll(body.Message, secret, "[redacted]")
@@ -79,8 +82,8 @@ type NetworkError struct {
 	Err error
 }
 
-// Error omits request details that may contain credentials.
-func (e *NetworkError) Error() string { return "network request failed" }
+// Error includes the cause, which never contains the API key.
+func (e *NetworkError) Error() string { return fmt.Sprintf("network request failed: %v", e.Err) }
 
 // Unwrap exposes the original failure to errors.Is and errors.As.
 func (e *NetworkError) Unwrap() error { return e.Err }

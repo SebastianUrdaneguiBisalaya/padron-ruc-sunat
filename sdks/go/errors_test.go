@@ -3,6 +3,7 @@ package padronruc
 import (
 	"context"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -173,4 +174,31 @@ func TestSharedClient(t *testing.T) {
 		})
 	}
 	wg.Wait()
+}
+
+func TestPrinting(t *testing.T) {
+	const key = "top-secret"
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(409)
+		io.WriteString(w, `{"code":"sync_running","message":"A sync is already running."}`)
+	}))
+	c := NewClient(key, WithBaseURL(server.URL))
+	_, conflict := c.StartSync(t.Context())
+	if got, want := conflict.Error(), "API error (HTTP 409, sync_running): A sync is already running."; got != want {
+		t.Errorf("error = %q, want %q", got, want)
+	}
+	server.Close()
+	_, network := c.StartSync(t.Context())
+	if cause := errors.Unwrap(network); cause == nil || !strings.Contains(network.Error(), cause.Error()) {
+		t.Errorf("error = %q, without its cause", network)
+	}
+
+	holder := struct{ client Client }{*c}
+	for _, value := range []any{c, *c, holder, conflict, network, errors.Unwrap(network)} {
+		for _, format := range []string{"%v", "%+v", "%#v", "%s"} {
+			if strings.Contains(fmt.Sprintf(format, value), key) {
+				t.Errorf("%s of %T shows the API key", format, value)
+			}
+		}
+	}
 }

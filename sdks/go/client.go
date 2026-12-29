@@ -46,9 +46,11 @@ type CreatedKey struct {
 
 // Client looks up taxpayers, runs syncs and manages keys. It is safe for concurrent use.
 type Client struct {
-	base, token string
-	timeout     time.Duration
-	http        *http.Client
+	base string
+	// token is a pointer so that printing the client does not show the key.
+	token   *string
+	timeout time.Duration
+	http    *http.Client
 }
 
 // Option customizes a client.
@@ -70,7 +72,7 @@ func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h
 // make up to three attempts on network errors, HTTP 429 and 5xx responses.
 // WatchSync has its own reconnection policy.
 func NewClient(token string, opts ...Option) *Client {
-	c := &Client{"http://127.0.0.1:8080", token, 10 * time.Second, &http.Client{}}
+	c := &Client{"http://127.0.0.1:8080", &token, 10 * time.Second, &http.Client{}}
 	for _, opt := range opts {
 		opt(c)
 	}
@@ -320,7 +322,7 @@ func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duratio
 	if err != nil {
 		return -1, &NetworkError{err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+*c.token)
 	req.Header.Set("Accept", "text/event-stream")
 	client := *c.http
 	client.Timeout = 0 // it would cut the stream
@@ -454,7 +456,7 @@ func (c *Client) attempt(ctx context.Context, method, path string, body []byte, 
 	if err != nil {
 		return -1, &NetworkError{err}
 	}
-	req.Header.Set("Authorization", "Bearer "+c.token)
+	req.Header.Set("Authorization", "Bearer "+*c.token)
 	if body != nil {
 		req.Header.Set("Content-Type", "application/json")
 	}
