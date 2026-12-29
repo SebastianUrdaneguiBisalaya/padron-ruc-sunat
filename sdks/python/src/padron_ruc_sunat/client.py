@@ -15,6 +15,37 @@ T = TypeVar("T")
 _ID = r"^[0-9a-f]{32}$"
 
 
+class Taxpayer(BaseModel):
+    ruc: str = Field(pattern=r"^[0-9]{11}$")
+    name: str = Field(min_length=1)
+    status: str = Field(min_length=1)
+    condition: str | None
+    ubigeo: str | None
+    street_type: str | None
+    street_name: str | None
+    zone_code: str | None
+    zone_type: str | None
+    number: str | None
+    interior: str | None
+    lot: str | None
+    apartment: str | None
+    block: str | None
+    kilometer: str | None
+
+
+def _lookup_path(ruc: str) -> str:
+    if not re.fullmatch(r"[0-9]{11}", ruc):
+        raise ValueError("Invalid RUC")
+    return "/v1/ruc/" + ruc
+
+
+def _taxpayer(response: httpx.Response, ruc: str) -> Taxpayer:
+    row = _decode(response, TypeAdapter(Taxpayer))
+    if row.ruc != ruc:
+        raise APIError(response.status_code)
+    return row
+
+
 class Key(BaseModel):
     id: str = Field(pattern=_ID)
     name: str = Field(min_length=1)
@@ -42,10 +73,10 @@ def _decode(response: httpx.Response, adapter: TypeAdapter[T]) -> T:
         raise APIError(response.status_code) from None
 
 
-def _path(key_id: str) -> str:
+def _key_path(key_id: str) -> str:
     if not re.fullmatch(_ID, key_id):
         raise ValueError("Invalid key ID")
-    return "/" + key_id
+    return "/v1/keys/" + key_id
 
 
 def _retry_after(response: httpx.Response) -> float:
@@ -68,7 +99,7 @@ class Client:
         http_client: httpx.Client | None = None,
     ) -> None:
         self._headers = {"Authorization": "Bearer " + api_key}
-        self._url = base_url.rstrip("/") + "/v1/keys"
+        self._url = base_url.rstrip("/")
         self._timeout = timeout
         self._owns_client = http_client is None
         self._http = http_client or httpx.Client(trust_env=False, timeout=timeout)
@@ -84,7 +115,7 @@ class Client:
             self._http.close()
 
     def _request(
-        self, method: str, status: int, path: str = "", body: dict[str, str] | None = None
+        self, method: str, status: int, path: str, body: dict[str, str] | None = None
     ) -> httpx.Response:
         for attempt in range(3):
             wait = 0.0
@@ -114,16 +145,20 @@ class Client:
             time.sleep(max(wait, 0.1 * 2**attempt + random.random() * 0.1))
         raise AssertionError("Unreachable")
 
+    def lookup(self, ruc: str) -> Taxpayer:
+        response = self._request("GET", 200, _lookup_path(ruc))
+        return _taxpayer(response, ruc)
+
     def create_key(self, name: str, scope: Scope) -> CreatedKey:
-        response = self._request("POST", 201, body={"name": name, "scope": scope})
+        response = self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
         return _decode(response, TypeAdapter(CreatedKey))
 
     def list_keys(self) -> list[Key]:
-        response = self._request("GET", 200)
+        response = self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 
     def revoke_key(self, key_id: str) -> None:
-        self._request("DELETE", 204, _path(key_id))
+        self._request("DELETE", 204, _key_path(key_id))
 
 
 class AsyncClient:
@@ -136,7 +171,7 @@ class AsyncClient:
         http_client: httpx.AsyncClient | None = None,
     ) -> None:
         self._headers = {"Authorization": "Bearer " + api_key}
-        self._url = base_url.rstrip("/") + "/v1/keys"
+        self._url = base_url.rstrip("/")
         self._timeout = timeout
         self._owns_client = http_client is None
         self._http = http_client or httpx.AsyncClient(trust_env=False, timeout=timeout)
@@ -152,7 +187,7 @@ class AsyncClient:
             await self._http.aclose()
 
     async def _request(
-        self, method: str, status: int, path: str = "", body: dict[str, str] | None = None
+        self, method: str, status: int, path: str, body: dict[str, str] | None = None
     ) -> httpx.Response:
         for attempt in range(3):
             wait = 0.0
@@ -182,13 +217,17 @@ class AsyncClient:
             await asyncio.sleep(max(wait, 0.1 * 2**attempt + random.random() * 0.1))
         raise AssertionError("Unreachable")
 
+    async def lookup(self, ruc: str) -> Taxpayer:
+        response = await self._request("GET", 200, _lookup_path(ruc))
+        return _taxpayer(response, ruc)
+
     async def create_key(self, name: str, scope: Scope) -> CreatedKey:
-        response = await self._request("POST", 201, body={"name": name, "scope": scope})
+        response = await self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
         return _decode(response, TypeAdapter(CreatedKey))
 
     async def list_keys(self) -> list[Key]:
-        response = await self._request("GET", 200)
+        response = await self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 
     async def revoke_key(self, key_id: str) -> None:
-        await self._request("DELETE", 204, _path(key_id))
+        await self._request("DELETE", 204, _key_path(key_id))

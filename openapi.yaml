@@ -2,11 +2,17 @@ openapi: 3.1.0
 info:
   title: Padrón RUC SUNAT
   version: 0.1.0
+  description: |
+    GET operations also accept HEAD. Protected responses use Cache-Control: no-store.
+    Unknown paths return 404 (route_not_found). Unsupported methods on known
+    paths return 405 (method_not_allowed) with an Allow header. Both use Error.
+    Branch on code, since human-readable messages may change.
 security:
-  - owner: []
+  - bearer: [admin]
 paths:
   /healthz:
     get:
+      summary: Public health check
       security: []
       responses:
         '200':
@@ -18,6 +24,29 @@ paths:
                 required: [status]
                 properties:
                   status: { const: ok }
+  /v1/ruc/{ruc}:
+    get:
+      operationId: lookup
+      summary: Look up a taxpayer with read, write or admin scope
+      security:
+        - bearer: [read]
+      parameters:
+        - in: path
+          name: ruc
+          required: true
+          description: Eleven ASCII digits, including leading zeros. No prefix or check digit validation.
+          schema: { $ref: '#/components/schemas/RUC' }
+      responses:
+        '200':
+          description: All 15 fields of the taxpayer in the current registry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Taxpayer' }
+        '400': { $ref: '#/components/responses/InvalidRUC' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '404': { $ref: '#/components/responses/MissingRUC' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/NoData' }
   /v1/keys:
     get:
       operationId: listKeys
@@ -31,7 +60,7 @@ paths:
                 items: { $ref: '#/components/schemas/Key' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '500': { description: Storage error }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       operationId: createKey
       requestBody:
@@ -53,10 +82,10 @@ paths:
                     required: [secret]
                     properties:
                       secret: { type: string, minLength: 1 }
-        '400': { description: Invalid name, scope or request body }
+        '400': { $ref: '#/components/responses/InvalidKey' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '500': { description: Storage error }
+        '500': { $ref: '#/components/responses/InternalError' }
   /v1/keys/{id}:
     delete:
       operationId: revokeKey
@@ -69,19 +98,110 @@ paths:
         '204': { description: Key revoked or already absent }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
-        '500': { description: Storage error }
+        '500': { $ref: '#/components/responses/InternalError' }
 components:
   securitySchemes:
-    owner:
+    bearer:
       type: http
       scheme: bearer
-      description: Only API_ADMIN_KEY can manage keys.
+      description: Write includes read. Only API_ADMIN_KEY has admin scope, which includes write.
   responses:
     Unauthorized:
-      description: Missing, unknown or revoked credential
+      description: Missing, unknown or revoked credential (unauthorized)
+      headers:
+        WWW-Authenticate:
+          schema: { type: string, const: Bearer }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     Forbidden:
-      description: Owner scope required
+      description: Admin scope required (forbidden)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InvalidKey:
+      description: Invalid JSON structure or size (invalid_body), or invalid name or scope (invalid_key)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InvalidRUC:
+      description: Malformed identifier (invalid_ruc)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    MissingRUC:
+      description: No matching taxpayer (ruc_not_found)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NoData:
+      description: No registry loaded yet (no_data)
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt
+          schema: { type: integer, example: 120 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InternalError:
+      description: Unexpected server failure (internal_error)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    UnknownRoute:
+      description: Unknown path (route_not_found)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    MethodNotAllowed:
+      description: Unsupported method (method_not_allowed)
+      headers:
+        Allow:
+          schema: { type: string }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
   schemas:
+    Error:
+      type: object
+      required: [code, message]
+      properties:
+        code:
+          type: string
+          enum:
+            - invalid_body
+            - invalid_key
+            - invalid_ruc
+            - unauthorized
+            - forbidden
+            - ruc_not_found
+            - route_not_found
+            - method_not_allowed
+            - internal_error
+            - no_data
+        message: { type: string, minLength: 1 }
+    RUC:
+      type: string
+      pattern: '^[0-9]{11}$'
+    Taxpayer:
+      type: object
+      required: [ruc, name, status, condition, ubigeo, street_type, street_name, zone_code, zone_type, number, interior, lot, apartment, block, kilometer]
+      properties:
+        ruc: { $ref: '#/components/schemas/RUC' }
+        name: { type: string, minLength: 1 }
+        status: { type: string, minLength: 1 }
+        condition: { type: [string, 'null'] }
+        ubigeo: { type: [string, 'null'] }
+        street_type: { type: [string, 'null'] }
+        street_name: { type: [string, 'null'] }
+        zone_code: { type: [string, 'null'] }
+        zone_type: { type: [string, 'null'] }
+        number: { type: [string, 'null'] }
+        interior: { type: [string, 'null'] }
+        lot: { type: [string, 'null'] }
+        apartment: { type: [string, 'null'] }
+        block: { type: [string, 'null'] }
+        kilometer: { type: [string, 'null'] }
     KeyInput:
       type: object
       required: [name, scope]

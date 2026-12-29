@@ -68,3 +68,54 @@ def test_retry() -> None:
         Client("owner", http_client=http) as client,
     ):
         assert client.list_keys() == []
+
+
+def test_lookup() -> None:
+    data = {
+        "ruc": "00123456789",
+        "name": "CAFÉ PEÑA & LUNA",
+        "status": "ACTIVO",
+        "condition": "HABIDO",
+        "ubigeo": "010101",
+        "street_type": "AV.",
+        "street_name": "LAS NUBES",
+        "zone_code": None,
+        "zone_type": None,
+        "number": "S/N",
+        "interior": None,
+        "lot": None,
+        "apartment": None,
+        "block": None,
+        "kilometer": None,
+        "extra": True,
+    }
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        assert req.method == "GET"
+        assert req.headers["Authorization"] == "Bearer reader"
+        if req.url.path == "/v1/ruc/00123456789":
+            return httpx.Response(200, json=data)
+        return httpx.Response(404, json={"code": "ruc_not_found", "message": "RUC not found."})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        Client("reader", http_client=http) as client,
+    ):
+        row = client.lookup("00123456789")
+        assert row.street_name == "LAS NUBES" and row.lot is None
+        assert "extra" not in row.model_dump()
+        with pytest.raises(APIError) as exc:
+            client.lookup("99999999999")
+        assert exc.value.status == 404
+
+    async def run() -> None:
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http,
+            AsyncClient("reader", http_client=http) as client,
+        ):
+            assert await client.lookup("00123456789") == row
+            with pytest.raises(APIError) as exc:
+                await client.lookup("99999999999")
+            assert exc.value.status == 404
+
+    asyncio.run(run())

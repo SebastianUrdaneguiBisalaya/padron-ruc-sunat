@@ -1,0 +1,200 @@
+package httpapi
+
+import (
+	"database/sql"
+	"encoding/json"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"path/filepath"
+	"reflect"
+	"strings"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/keys"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/padron-ruc-sunat/apps/api/internal/storage"
+)
+
+const ownerKey = "test-owner-key-0123456789abcdef012345"
+const lookupPath = "/v1/ruc/00123456789"
+
+func setupRouter(t *testing.T) (http.Handler, *storage.Store, *keys.Store) {
+	t.Helper()
+	path := filepath.Join(t.TempDir(), "live.db")
+	registry, err := storage.Open(t.Context(), path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { registry.Close() })
+	store, err := keys.Open(t.Context(), path, ownerKey)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { store.Close() })
+	return NewRouter(store, registry), registry, store
+}
+
+func request(router http.Handler, method, path, token, body string) *httptest.ResponseRecorder {
+	r := httptest.NewRequest(method, path, strings.NewReader(body))
+	if token != "" {
+		r.Header.Set("Authorization", "Bearer "+token)
+	}
+	w := httptest.NewRecorder()
+	router.ServeHTTP(w, r)
+	return w
+}
+
+func loadRow(t *testing.T, registry *storage.Store, row padron.Taxpayer) {
+	t.Helper()
+	if err := registry.Load(t.Context(), func(yield func(padron.Taxpayer) error) error { return yield(row) }); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestLookup(t *testing.T) {
+	router, registry, store := setupRouter(t)
+	const name = `PEÑA & "CAFÉ" <LIMA> | SUR`
+	loadRow(t, registry, padron.Taxpayer{RUC: "00123456789", Name: name, Status: "ACTIVO", Ubigeo: sql.NullString{String: "010101", Valid: true}, Number: sql.NullString{String: "S/N", Valid: true}})
+	want := map[string]any{"ruc": "00123456789", "name": name, "status": "ACTIVO", "condition": nil, "ubigeo": "010101", "street_type": nil, "street_name": nil, "zone_code": nil, "zone_type": nil, "number": "S/N", "interior": nil, "lot": nil, "apartment": nil, "block": nil, "kilometer": nil}
+	for _, scope := range []keys.Scope{keys.Read, keys.Write, keys.Admin} {
+		token := ownerKey
+		if scope != keys.Admin {
+			_, secret, err := store.Create(t.Context(), "test", scope)
+			if err != nil {
+				t.Fatal(err)
+			}
+			token = secret
+		}
+		w := request(router, "GET", lookupPath, token, "")
+		var got map[string]any
+		if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || w.Header().Get("Content-Type") != "application/json" || !strings.Contains(w.Body.String(), "<LIMA>") || json.Unmarshal(w.Body.Bytes(), &got) != nil || !reflect.DeepEqual(got, want) {
+			t.Errorf("%s: %d %s", scope, w.Code, w.Body)
+		}
+	}
+}
+
+func TestAPIErrors(t *testing.T) {
+	router, registry, store := setupRouter(t)
+	_, read, err := store.Create(t.Context(), "test", keys.Read)
+	if err != nil {
+		t.Fatal(err)
+	}
+	check := func(method, path, token, body string, status int, code string) *httptest.ResponseRecorder {
+		t.Helper()
+		w := request(router, method, path, token, body)
+		var got map[string]string
+		if w.Code != status || w.Header().Get("Content-Type") != "application/json" || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got) != 2 || got["code"] != code || got["message"] == "" {
+			t.Fatalf("%s %s: expected %d %s, got %d %s", method, path, status, code, w.Code, w.Body)
+		}
+		if status == 401 && w.Header().Get("WWW-Authenticate") != "Bearer" {
+			t.Error("missing challenge")
+		}
+		if code != "route_not_found" && status != 405 && w.Header().Get("Cache-Control") != "no-store" {
+			t.Error("missing no-store")
+		}
+		return w
+	}
+	for _, token := range []string{"", "bad", ownerKey} {
+		check("GET", "/unknown", token, "", 404, "route_not_found")
+	}
+	for path, allow := range map[string]string{lookupPath: "GET, HEAD", "/healthz": "GET, HEAD", "/v1/keys": "GET, HEAD, POST", "/v1/keys/id": "DELETE"} {
+		if check("PUT", path, "", "", 405, "method_not_allowed").Header().Get("Allow") != allow {
+			t.Errorf("wrong Allow for %s", path)
+		}
+	}
+	check("POST", "/v1/keys", ownerKey, "{", 400, "invalid_body")
+	check("POST", "/v1/keys", ownerKey, "{}", 400, "invalid_key")
+	check("GET", "/v1/keys", read, "", 403, "forbidden")
+	check("GET", lookupPath, "", "", 401, "unauthorized")
+	for _, ruc := range []string{"1234567890", "123456789012", "1234567890x", "+1234567890", "１２３４５６７８９０１"} {
+		check("GET", "/v1/ruc/"+ruc, "bad", "", 401, "unauthorized")
+		check("GET", "/v1/ruc/"+ruc, read, "", 400, "invalid_ruc")
+	}
+	if check("GET", lookupPath, read, "", 503, "no_data").Header().Get("Retry-After") != "120" {
+		t.Error("missing retry delay")
+	}
+	loadRow(t, registry, padron.Taxpayer{RUC: "11111111111", Name: "Other", Status: "ACTIVO"})
+	check("GET", lookupPath, "", "", 401, "unauthorized")
+	check("GET", lookupPath, read, "", 404, "ruc_not_found")
+	if err := registry.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if w := check("GET", lookupPath, read, "", 500, "internal_error"); !strings.Contains(w.Body.String(), `"Internal server error."`) {
+		t.Error("unexpected internal error details")
+	}
+}
+
+func TestLookupDuringReplacement(t *testing.T) {
+	router, registry, _ := setupRouter(t)
+	rows := []padron.Taxpayer{
+		{RUC: "00123456789", Name: "First", Status: "ACTIVO"},
+		{RUC: "00123456789", Name: "Second", Status: "BAJA", Lot: sql.NullString{String: "07", Valid: true}},
+	}
+	var bodies [2]string
+	for i, row := range rows {
+		loadRow(t, registry, row)
+		bodies[i] = request(router, "GET", lookupPath, ownerKey, "").Body.String()
+	}
+	if bodies[0] == bodies[1] {
+		t.Fatal("identical snapshots")
+	}
+	server := httptest.NewServer(router)
+	defer server.Close()
+	client := server.Client()
+	client.Timeout = 5 * time.Second
+	stop := make(chan struct{})
+	seen := make(chan string, 4)
+	var readers sync.WaitGroup
+	defer func() { close(stop); readers.Wait() }()
+	for range 4 {
+		readers.Go(func() {
+			for {
+				req, err := http.NewRequestWithContext(t.Context(), "GET", server.URL+lookupPath, nil)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				req.Header.Set("Authorization", "Bearer "+ownerKey)
+				res, err := client.Do(req)
+				if err != nil {
+					t.Error(err)
+					return
+				}
+				data, err := io.ReadAll(res.Body)
+				res.Body.Close()
+				body := string(data)
+				if err != nil || res.StatusCode != 200 || (body != bodies[0] && body != bodies[1]) {
+					t.Errorf("unexpected lookup: %d %s %v", res.StatusCode, body, err)
+					return
+				}
+				select {
+				case <-stop:
+					return
+				case seen <- body:
+				default:
+				}
+			}
+		})
+	}
+	for i := range 7 {
+		expected := (i + 1) % 2
+		deadline := time.After(5 * time.Second)
+		for {
+			select {
+			case <-deadline:
+				t.Fatal("readers did not observe the published snapshot")
+			case body := <-seen:
+				if body != bodies[expected] {
+					continue
+				}
+			}
+			break
+		}
+		if i < 6 {
+			loadRow(t, registry, rows[i%2])
+		}
+	}
+}
