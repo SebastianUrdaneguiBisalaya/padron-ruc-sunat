@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -51,7 +52,7 @@ func padronZip(t *testing.T, name string, valid int) []byte {
 // downloaderFunc returns the content to write as the zip.
 type downloaderFunc func(ctx context.Context, known download.Version) ([]byte, download.Version, error)
 
-func (f downloaderFunc) Download(ctx context.Context, path string, known download.Version) (download.Version, error) {
+func (f downloaderFunc) Download(ctx context.Context, path string, known download.Version, _ func(download.Progress)) (download.Version, error) {
 	content, version, err := f(ctx, known)
 	if err != nil {
 		return download.Version{}, err
@@ -107,6 +108,9 @@ func checkState(t *testing.T, job *Job, status Status, loaded, rejected int) Sta
 	}
 	if state.StartedAt.IsZero() || (state.FinishedAt == nil) != (status == StatusRunning) {
 		t.Errorf("times = %v, %v with status %s", state.StartedAt, state.FinishedAt, status)
+	}
+	if (state.Progress != nil) != (status == StatusRunning) {
+		t.Errorf("progress = %+v with status %s", state.Progress, status)
 	}
 	return state
 }
@@ -445,4 +449,99 @@ func TestStartIsCancelledAndWaitedFor(t *testing.T) {
 	}
 	close(stop)
 	clients.Wait()
+}
+
+// reportingDownloader calls onReport after reporting each progress.
+type reportingDownloader struct {
+	content  []byte
+	reports  []download.Progress
+	onReport func()
+}
+
+func (d reportingDownloader) Download(_ context.Context, path string, _ download.Version, report func(download.Progress)) (download.Version, error) {
+	for _, p := range d.reports {
+		report(p)
+		d.onReport()
+	}
+	return v1, os.WriteFile(path, d.content, 0o600)
+}
+
+// observedStore calls onRow after storing each row and onSource after the last.
+type observedStore struct {
+	Store
+	onRow    func(n int)
+	onSource func()
+}
+
+func (s observedStore) Load(ctx context.Context, source func(func(padron.Taxpayer) error) error) error {
+	return s.Store.Load(ctx, func(yield func(padron.Taxpayer) error) error {
+		n := 0
+		err := source(func(p padron.Taxpayer) error {
+			err := yield(p)
+			n++
+			s.onRow(n)
+			return err
+		})
+		s.onSource()
+		return err
+	})
+}
+
+func TestProgress(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	var got []string
+	record := func() {
+		p := checkState(t, job, StatusRunning, 0, 0).Progress
+		percent := "?"
+		if p.Percent != nil {
+			percent = fmt.Sprint(*p.Percent)
+		}
+		got = append(got, fmt.Sprintf("%s %s%% %d/%d", p.Stage, percent, p.BytesReceived, p.BytesTotal))
+	}
+	job.downloader = reportingDownloader{
+		content: padronZip(t, "NEW", 5000),
+		reports: []download.Progress{
+			{Total: -1}, {Total: 3000}, {Done: 2999, Total: 3000}, {Done: 3000, Total: 3000},
+			{Verifying: true, Done: 1, Total: 4},
+			{Done: 0, Total: 3000}, {Done: 3000, Total: 3000}, // the zip was corrupt
+			{Verifying: true, Done: 4, Total: 4},
+		},
+		onReport: record,
+	}
+	var loading, indexing *Progress
+	job.store = observedStore{
+		Store: store,
+		onRow: func(n int) {
+			switch n {
+			case 1:
+				record()
+			case 5000:
+				loading = checkState(t, job, StatusRunning, 0, 0).Progress
+			}
+		},
+		onSource: func() { indexing = checkState(t, job, StatusRunning, 0, 0).Progress },
+	}
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	want := []string{
+		"downloading ?% 0/0", "downloading 0% 0/3000", "downloading 99.9% 2999/3000", "downloading 100% 3000/3000",
+		"verifying 25% 3000/3000",
+		"downloading 0% 0/3000", "downloading 100% 3000/3000",
+		"verifying 100% 3000/3000",
+		"loading 0% 3000/3000",
+	}
+	if !slices.Equal(got, want) {
+		t.Errorf("progress = %q, want %q", got, want)
+	}
+	// Rows are reported in groups, and here the last group is still missing.
+	if loading.Stage != StageLoading || loading.RowsLoaded == 0 || loading.RowsLoaded >= 5000 || *loading.Percent == 0 {
+		t.Errorf("loading = %+v", loading)
+	}
+	if indexing.Stage != StageIndexing || indexing.Percent != nil || indexing.RowsLoaded != 5000 || indexing.RowsRejected != 1 {
+		t.Errorf("indexing = %+v", indexing)
+	}
+	checkState(t, job, StatusSucceeded, 5000, 1)
 }

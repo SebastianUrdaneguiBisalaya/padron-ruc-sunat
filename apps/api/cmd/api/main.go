@@ -148,6 +148,8 @@ func (s syncs) Start() (sync.State, error) { return s.job.Start(s.ctx) }
 
 func (s syncs) Last() (sync.State, bool) { return s.job.Last() }
 
+func (s syncs) Stopping() <-chan struct{} { return s.ctx.Done() }
+
 func healthcheck(port int) error {
 	client := http.Client{Timeout: 3 * time.Second}
 	resp, err := client.Get(fmt.Sprintf("http://127.0.0.1:%d/healthz", port))

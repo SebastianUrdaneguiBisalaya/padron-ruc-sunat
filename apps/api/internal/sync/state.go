@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"math"
 	"os"
 	"time"
 
@@ -21,6 +22,40 @@ const (
 	StatusFailed    Status = "failed"
 )
 
+// Stage is what a running sync is doing.
+type Stage string
+
+const (
+	StageDownloading Stage = "downloading"
+	StageVerifying   Stage = "verifying"
+	StageLoading     Stage = "loading"
+	// StageIndexing also covers the switch to the new data.
+	StageIndexing Stage = "indexing"
+)
+
+// Progress is how far a running sync has got.
+type Progress struct {
+	Stage Stage
+	// Percent is that of the stage, or nil when it cannot be measured.
+	Percent *float64
+	// BytesReceived goes back if the download has to start again.
+	BytesReceived int64
+	// BytesTotal is 0 while the size of the file is unknown.
+	BytesTotal int64
+	// RowsLoaded counts rows that lookups do not see yet.
+	RowsLoaded   int
+	RowsRejected int
+}
+
+// percent rounds down to one decimal, so that only a finished stage is at 100.
+func percent(done, total int64) *float64 {
+	if total <= 0 {
+		return nil
+	}
+	p := min(math.Floor(float64(done)/float64(total)*1000)/10, 100)
+	return &p
+}
+
 // State describes one sync.
 type State struct {
 	Status    Status    `json:"status"`
@@ -32,12 +67,16 @@ type State struct {
 	RowsRejected int `json:"rows_rejected"`
 	// Error is empty unless the sync failed.
 	Error string `json:"error,omitempty"`
+	// Progress is nil unless the sync is running. It is never modified, only
+	// replaced, and is not kept on disk.
+	Progress *Progress `json:"-"`
 }
 
 func (s *State) finish(status Status, err error) {
 	now := time.Now().UTC()
 	s.Status = status
 	s.FinishedAt = &now
+	s.Progress = nil
 	if err != nil {
 		s.Error = err.Error()
 	}

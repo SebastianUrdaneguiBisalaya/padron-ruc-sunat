@@ -82,9 +82,74 @@ The API answers 202, or 409 if a sync is already running. Check its state with
   "finished_at": "2026-12-28T11:05:12Z",
   "rows_loaded": 18608609,
   "rows_rejected": 1,
-  "error": null
+  "error": null,
+  "progress": null
 }
 ```
 
 The status is `running`, `succeeded`, `unchanged` (SUNAT has not published a new
 file) or `failed`. A failed sync keeps the previous data.
+
+### Follow a sync in real time
+
+While a sync is running, `progress` says how far it has got:
+
+```json
+{
+  "stage": "loading",
+  "percent": 41.7,
+  "bytes_received": 397312345,
+  "bytes_total": 397312345,
+  "rows_loaded": 7760000,
+  "rows_rejected": 1
+}
+```
+
+The stages are `downloading`, `verifying`, `loading` and `indexing`. The percentage
+is that of the stage, and is `null` while indexing, which cannot be measured.
+
+`GET /v1/syncs/latest/events` (`read` scope) sends the same object about once per
+second as [Server-Sent Events](https://developer.mozilla.org/en-US/docs/Web/API/Server-sent_events),
+until the sync ends. The SDKs read it with `watchSync` (TypeScript), `watch_sync`
+(Python) and `WatchSync` (Go), which reconnect if the connection is cut.
+
+```sh
+curl -N -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/syncs/latest/events
+```
+
+To show the progress on a web page, **do not send the API key to the browser**:
+anyone who opens the page could copy it. Let your own server add the key and pass
+the stream on, and protect that route like the rest of your site. For example, with
+Bun:
+
+```ts
+Bun.serve({
+  idleTimeout: 30,
+  routes: {
+    "/progress": async (req) => {
+      const upstream = await fetch("http://localhost:8080/v1/syncs/latest/events", {
+        headers: { Authorization: `Bearer ${process.env.API_KEY}` },
+        signal: req.signal,
+      });
+      return new Response(upstream.body, {
+        status: upstream.status,
+        headers: { "Content-Type": "text/event-stream", "Cache-Control": "no-store" },
+      });
+    },
+  },
+});
+```
+
+The page then needs no key:
+
+```js
+const events = new EventSource("/progress");
+events.onmessage = ({ data }) => {
+  const sync = JSON.parse(data);
+  document.title = sync.progress
+    ? `${sync.progress.stage} ${sync.progress.percent ?? ""}`
+    : sync.status;
+  // Otherwise the browser connects again when the stream ends.
+  if (sync.status !== "running") events.close();
+};
+```

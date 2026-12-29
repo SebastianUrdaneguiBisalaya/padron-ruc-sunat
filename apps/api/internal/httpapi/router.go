@@ -24,6 +24,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.Handle("GET /v1/ruc/{ruc}", a.require(keys.Read, a.lookup))
 	mux.Handle("POST /v1/syncs", a.require(keys.Write, a.startSync))
 	mux.Handle("GET /v1/syncs/latest", a.require(keys.Read, a.latestSync))
+	mux.Handle("GET /v1/syncs/latest/events", a.require(keys.Read, a.syncEvents))
 	mux.Handle("POST /v1/keys", a.require(keys.Admin, a.create))
 	mux.Handle("GET /v1/keys", a.require(keys.Admin, a.list))
 	mux.Handle("DELETE /v1/keys/{id}", a.require(keys.Admin, a.revoke))
@@ -31,6 +32,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.HandleFunc("/v1/ruc/{ruc}", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/syncs", methodNotAllowed("POST"))
 	mux.HandleFunc("/v1/syncs/latest", methodNotAllowed("GET, HEAD"))
+	mux.HandleFunc("/v1/syncs/latest/events", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/keys", methodNotAllowed("GET, HEAD, POST"))
 	mux.HandleFunc("/v1/keys/{id}", methodNotAllowed("DELETE"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {

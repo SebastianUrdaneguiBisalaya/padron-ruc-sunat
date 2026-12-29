@@ -1,6 +1,7 @@
 package padronruc
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
@@ -155,4 +156,121 @@ func TestLatestSyncErrors(t *testing.T) {
 			t.Errorf("%q: %v, want status %d", body, err, status)
 		}
 	}
+}
+
+const (
+	watchRunning = `data: {"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"progress":{"stage":"loading","percent":41.7,"bytes_received":9,"bytes_total":9,"rows_loaded":7,"rows_rejected":2,"extra":1}}` + "\n\n"
+	watchDone    = `data: {"status":"succeeded","started_at":"2026-12-28T11:00:00Z","finished_at":"2026-12-28T11:05:00Z","rows_loaded":10,"rows_rejected":2,"error":null,"progress":null}` + "\n\n"
+)
+
+// watchServer answers the nth connection, counting from 1, with handle.
+func watchServer(t *testing.T, handle func(n int32, w http.ResponseWriter, r *http.Request)) (*httptest.Server, *atomic.Int32) {
+	t.Helper()
+	var connections atomic.Int32
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/v1/syncs/latest/events" || r.Header.Get("Authorization") != "Bearer reader" {
+			t.Errorf("incorrect request to %s", r.URL.Path)
+		}
+		handle(connections.Add(1), w, r)
+	}))
+	t.Cleanup(server.Close)
+	return server, &connections
+}
+
+func TestWatchSyncReconnects(t *testing.T) {
+	t.Parallel()
+	server, connections := watchServer(t, func(n int32, w http.ResponseWriter, r *http.Request) {
+		switch n {
+		case 1: // the connection is cut
+			io.WriteString(w, watchRunning)
+			w.(http.Flusher).Flush()
+			panic(http.ErrAbortHandler)
+		case 2: // the API is restarting
+			w.WriteHeader(503)
+		case 3: // the server goes silent
+			io.WriteString(w, ": comment\n\n"+watchRunning)
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+		default:
+			io.WriteString(w, watchRunning+watchDone+watchRunning)
+		}
+	})
+	// The timeout of the HTTP client does not apply to the stream.
+	c := NewClient("reader", WithBaseURL(server.URL), WithTimeout(300*time.Millisecond),
+		WithHTTPClient(&http.Client{Timeout: time.Nanosecond}))
+	var got []SyncStatus
+	for s, err := range c.WatchSync(t.Context()) {
+		if err != nil {
+			t.Fatal(err)
+		}
+		got = append(got, s.Status)
+		if p := s.Progress; s.Status == SyncRunning && (p == nil || p.Stage != SyncLoading || *p.Percent != 41.7 || *p.BytesTotal != 9 || p.RowsLoaded != 7) {
+			t.Errorf("progress = %+v", p)
+		}
+	}
+	if len(got) != 4 || got[3] != SyncSucceeded || connections.Load() != 4 {
+		t.Errorf("statuses = %q in %d connections", got, connections.Load())
+	}
+}
+
+func TestWatchSyncErrors(t *testing.T) {
+	for _, tt := range []struct {
+		name   string
+		status int
+		body   string
+	}{{"no sync", 404, ""}, {"invalid state", 200, "data: {}\n\n"}} {
+		t.Run(tt.name, func(t *testing.T) {
+			server, connections := watchServer(t, func(_ int32, w http.ResponseWriter, _ *http.Request) {
+				w.WriteHeader(tt.status)
+				io.WriteString(w, tt.body)
+			})
+			var last error
+			for _, err := range NewClient("reader", WithBaseURL(server.URL)).WatchSync(t.Context()) {
+				last = err
+			}
+			if !errors.Is(last, &APIError{tt.status}) || connections.Load() != 1 {
+				t.Errorf("error = %v after %d connections", last, connections.Load())
+			}
+		})
+	}
+}
+
+func TestWatchSyncGivesUp(t *testing.T) {
+	t.Parallel() // it waits for several seconds
+	server, connections := watchServer(t, func(int32, http.ResponseWriter, *http.Request) {})
+	var last error
+	for _, err := range NewClient("reader", WithBaseURL(server.URL)).WatchSync(t.Context()) {
+		last = err
+	}
+	var network *NetworkError
+	if !errors.As(last, &network) || connections.Load() != watchAttempts {
+		t.Errorf("error = %v after %d connections", last, connections.Load())
+	}
+}
+
+func TestWatchSyncStops(t *testing.T) {
+	left := make(chan struct{}, 2)
+	server, _ := watchServer(t, func(_ int32, w http.ResponseWriter, r *http.Request) {
+		io.WriteString(w, watchRunning)
+		w.(http.Flusher).Flush()
+		<-r.Context().Done()
+		left <- struct{}{}
+	})
+	c := NewClient("reader", WithBaseURL(server.URL))
+	for range c.WatchSync(t.Context()) {
+		break
+	}
+	<-left
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	var last error
+	for _, err := range c.WatchSync(ctx) {
+		cancel()
+		last = err
+	}
+	if !errors.Is(last, context.Canceled) {
+		t.Errorf("error = %v, want %v", last, context.Canceled)
+	}
+	<-left
 }

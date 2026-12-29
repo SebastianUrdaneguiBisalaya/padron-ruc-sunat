@@ -32,6 +32,16 @@ type Version struct {
 	LastModified string
 }
 
+// Progress is how far a download has got.
+type Progress struct {
+	// Verifying is false while the file is being received, and true while its
+	// content is being checked. A retry goes back to receiving.
+	Verifying bool
+	// Done and Total are bytes of the zip while receiving, and of its uncompressed
+	// content while verifying. Total is not positive when it is unknown.
+	Done, Total int64
+}
+
 // Downloader is safe for concurrent use, as long as each call has its own path.
 type Downloader struct {
 	url      string
@@ -65,7 +75,9 @@ func New(url string) *Downloader {
 // The file appears at path only once it is complete and verified. Until then it
 // is at path plus ".part". A retry continues that file when the server allows it;
 // it is removed when Download fails or is cancelled.
-func (d *Downloader) Download(ctx context.Context, path string, known Version) (_ Version, err error) {
+//
+// It calls report often, from the goroutine of the caller, so report must be fast.
+func (d *Downloader) Download(ctx context.Context, path string, known Version, report func(Progress)) (_ Version, err error) {
 	part := &partial{path: path + ".part"}
 	defer func() {
 		if removeErr := os.Remove(part.path); removeErr != nil && !errors.Is(removeErr, os.ErrNotExist) {
@@ -75,7 +87,7 @@ func (d *Downloader) Download(ctx context.Context, path string, known Version) (
 
 	backoff := d.minBackoff
 	for attempt := 1; ; attempt++ {
-		err := d.attempt(ctx, part, known)
+		err := d.attempt(ctx, part, known, report)
 		if err == nil {
 			if err = os.Rename(part.path, path); err == nil {
 				return part.version, nil
@@ -133,18 +145,18 @@ func (p *partial) offset() int64 {
 
 func (p *partial) discard() { p.version = Version{} }
 
-func (d *Downloader) attempt(ctx context.Context, part *partial, known Version) error {
-	if err := d.fetch(ctx, part, known); err != nil {
+func (d *Downloader) attempt(ctx context.Context, part *partial, known Version, report func(Progress)) error {
+	if err := d.fetch(ctx, part, known, report); err != nil {
 		return err
 	}
-	if err := verify(ctx, part.path); err != nil {
+	if err := verify(ctx, part.path, report); err != nil {
 		part.discard()
 		return fmt.Errorf("verify zip: %w", err)
 	}
 	return nil
 }
 
-func (d *Downloader) fetch(ctx context.Context, part *partial, known Version) (err error) {
+func (d *Downloader) fetch(ctx context.Context, part *partial, known Version, report func(Progress)) (err error) {
 	ctx, cancel := context.WithCancelCause(ctx)
 	defer cancel(nil)
 	stall := time.AfterFunc(d.stallTimeout, func() { cancel(errStalled) })
@@ -205,7 +217,13 @@ func (d *Downloader) fetch(ctx context.Context, part *partial, known Version) (e
 		return permanentError{fmt.Errorf("unexpected status %s", resp.Status)}
 	}
 
-	body := &watchedReader{r: resp.Body, onRead: func() { stall.Reset(d.stallTimeout) }}
+	progress := Progress{Done: offset, Total: total}
+	report(progress)
+	body := &watchedReader{r: resp.Body, onRead: func(n int) {
+		stall.Reset(d.stallTimeout)
+		progress.Done += int64(n)
+		report(progress)
+	}}
 	written, err := save(part.path, body, offset)
 	size := offset + written
 	if err != nil {
@@ -236,7 +254,7 @@ func save(path string, r io.Reader, offset int64) (written int64, err error) {
 }
 
 // verify reads the whole zip, which checks the CRC of its content.
-func verify(ctx context.Context, path string) error {
+func verify(ctx context.Context, path string, report func(Progress)) error {
 	archive, err := zip.OpenReader(path)
 	if err != nil {
 		return err
@@ -246,21 +264,30 @@ func verify(ctx context.Context, path string) error {
 	if len(archive.File) == 0 {
 		return errors.New("the zip is empty")
 	}
+	progress := Progress{Verifying: true}
 	for _, entry := range archive.File {
-		if err := verifyEntry(ctx, entry); err != nil {
+		progress.Total += int64(entry.UncompressedSize64)
+	}
+	report(progress)
+	onRead := func(n int) {
+		progress.Done += int64(n)
+		report(progress)
+	}
+	for _, entry := range archive.File {
+		if err := verifyEntry(ctx, entry, onRead); err != nil {
 			return fmt.Errorf("%s: %w", entry.Name, err)
 		}
 	}
 	return nil
 }
 
-func verifyEntry(ctx context.Context, entry *zip.File) error {
+func verifyEntry(ctx context.Context, entry *zip.File, onRead func(n int)) error {
 	content, err := entry.Open()
 	if err != nil {
 		return err
 	}
 	defer content.Close()
-	_, err = io.Copy(io.Discard, contextReader{ctx: ctx, r: content})
+	_, err = io.Copy(io.Discard, &watchedReader{r: contextReader{ctx: ctx, r: content}, onRead: onRead})
 	return err
 }
 
@@ -268,13 +295,13 @@ func verifyEntry(ctx context.Context, entry *zip.File) error {
 // which tells a network failure from a disk failure.
 type watchedReader struct {
 	r      io.Reader
-	onRead func()
+	onRead func(n int)
 	err    error
 }
 
 func (w *watchedReader) Read(p []byte) (int, error) {
 	n, err := w.r.Read(p)
-	w.onRead()
+	w.onRead(n)
 	if err != nil && !errors.Is(err, io.EOF) {
 		w.err = err
 	}

@@ -1,9 +1,11 @@
 import asyncio
+import json
+from collections.abc import AsyncIterator, Callable, Iterator
 from datetime import datetime, timezone
 
 import httpx
 import pytest
-from padron_ruc_sunat import APIError, AsyncClient, Client, NetworkError
+from padron_ruc_sunat import APIError, AsyncClient, Client, NetworkError, Sync, client
 
 
 def test_keys() -> None:
@@ -122,6 +124,16 @@ def test_lookup() -> None:
     asyncio.run(run())
 
 
+PROGRESS = {
+    "stage": "loading",
+    "percent": 41.7,
+    "bytes_received": 9,
+    "bytes_total": 9,
+    "rows_loaded": 7,
+    "rows_rejected": 2,
+}
+
+
 def test_syncs() -> None:
     running = {
         "status": "running",
@@ -130,6 +142,7 @@ def test_syncs() -> None:
         "rows_loaded": 0,
         "rows_rejected": 0,
         "error": None,
+        "progress": {**PROGRESS, "extra": True},
         "extra": True,
     }
     failed = {
@@ -137,6 +150,7 @@ def test_syncs() -> None:
         "status": "failed",
         "finished_at": "2026-12-28T11:05:00Z",
         "error": "network down",
+        "progress": None,
     }
     posts = 0
 
@@ -187,3 +201,106 @@ def test_latest_sync_error(status: int, body: dict[str, str]) -> None:
     ):
         client.latest_sync()
     assert exc.value.status == status
+
+
+def event(status: str) -> bytes:
+    running = status == "running"
+    state = {
+        "status": status,
+        "started_at": "2026-12-28T11:00:00Z",
+        "finished_at": None if running else "2026-12-28T11:05:00Z",
+        "rows_loaded": 0 if running else 10,
+        "rows_rejected": 0,
+        "error": None,
+        "progress": PROGRESS if running else None,
+    }
+    return b"data: " + json.dumps(state).encode() + b"\n\n"
+
+
+class CutStream(httpx.SyncByteStream, httpx.AsyncByteStream):
+    """Sends one event and loses the connection."""
+
+    def __iter__(self) -> Iterator[bytes]:
+        yield event("running")
+        raise httpx.ReadError("cut")
+
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        yield event("running")
+        raise httpx.ReadError("cut")
+
+
+def watch(handle: Callable[[httpx.Request], httpx.Response], *, asynchronous: bool) -> list[Sync]:
+    transport = httpx.MockTransport(handle)
+    if not asynchronous:
+        with (
+            httpx.Client(transport=transport) as http,
+            Client("reader", http_client=http) as sync_client,
+        ):
+            return list(sync_client.watch_sync())
+
+    async def run() -> list[Sync]:
+        async with (
+            httpx.AsyncClient(transport=transport) as http,
+            AsyncClient("reader", http_client=http) as async_client,
+        ):
+            return [sync async for sync in async_client.watch_sync()]
+
+    return asyncio.run(run())
+
+
+@pytest.fixture
+def no_delay(monkeypatch: pytest.MonkeyPatch) -> None:
+    delay = client._watch_delay
+    monkeypatch.setattr(client, "_watch_delay", lambda *args: delay(*args) * 0)
+
+
+@pytest.mark.usefixtures("no_delay")
+@pytest.mark.parametrize("asynchronous", [False, True])
+def test_watch_sync_reconnects(asynchronous: bool) -> None:
+    responses = iter(
+        [
+            httpx.Response(200, stream=CutStream()),
+            httpx.Response(503),
+            httpx.Response(200, content=b": comment\n\n" + event("running")),
+            httpx.Response(200, content=event("running") + event("succeeded") + event("running")),
+        ]
+    )
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        assert req.url.path == "/v1/syncs/latest/events"
+        assert req.headers["Authorization"] == "Bearer reader"
+        return next(responses)
+
+    states = watch(handle, asynchronous=asynchronous)
+    assert [s.status for s in states] == ["running", "running", "running", "succeeded"]
+    assert states[0].progress is not None and states[0].progress.model_dump() == PROGRESS
+    assert states[-1].progress is None and states[-1].rows_loaded == 10
+    assert next(responses, None) is None
+
+
+@pytest.mark.usefixtures("no_delay")
+@pytest.mark.parametrize("asynchronous", [False, True])
+@pytest.mark.parametrize(
+    ("status", "body", "error", "connections"),
+    [
+        (404, b"", APIError, 1),
+        (200, b"data: {}\n\n", APIError, 1),
+        (503, b"", APIError, 5),
+        (200, b"", NetworkError, 5),
+    ],
+)
+def test_watch_sync_error(
+    status: int, body: bytes, error: type[Exception], connections: int, asynchronous: bool
+) -> None:
+    calls = 0
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        nonlocal calls
+        calls += 1
+        return httpx.Response(status, content=body)
+
+    with pytest.raises(error) as exc:
+        watch(handle, asynchronous=asynchronous)
+    if isinstance(exc.value, APIError):
+        assert exc.value.status == status
+    assert calls == connections

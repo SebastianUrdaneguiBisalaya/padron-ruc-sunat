@@ -1,8 +1,10 @@
 package main
 
 import (
+	"bufio"
 	"context"
 	"errors"
+	"io"
 	"net"
 	"net/http"
 	"net/http/httptest"
@@ -47,7 +49,7 @@ type blockedDownload struct {
 	release  chan struct{}
 }
 
-func (d blockedDownload) Download(ctx context.Context, _ string, _ download.Version) (download.Version, error) {
+func (d blockedDownload) Download(ctx context.Context, _ string, _ download.Version, _ func(download.Progress)) (download.Version, error) {
 	close(d.started)
 	<-ctx.Done()
 	close(d.canceled)
@@ -119,5 +121,57 @@ func testInitialSync(t *testing.T, failListener bool) {
 	if store, err := storage.Open(t.Context(), cfg.DatabasePath); err == nil {
 		store.Close()
 		t.Error("storage released before sync returned")
+	}
+}
+
+func TestShutdownWithOpenStream(t *testing.T) {
+	adminKey := strings.Repeat("a", 32)
+	cfg, err := config.Load(func(key string) string {
+		return map[string]string{"API_ADMIN_KEY": adminKey}[key]
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	cfg.DatabasePath = filepath.Join(t.TempDir(), "live.db")
+	listener, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer listener.Close()
+
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	d := blockedDownload{make(chan struct{}), make(chan struct{}), make(chan struct{})}
+	close(d.release)
+	done := make(chan error, 1)
+	go func() { done <- serveOn(ctx, cfg, listener, d) }()
+	<-d.started
+
+	req, err := http.NewRequestWithContext(t.Context(), "GET", "http://"+listener.Addr().String()+"/v1/syncs/latest/events", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	req.Header.Set("Authorization", "Bearer "+adminKey)
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	events := bufio.NewReader(resp.Body)
+	if line, err := events.ReadString('\n'); err != nil || !strings.Contains(line, `"stage":"downloading"`) {
+		t.Fatalf("event = %q, %v", line, err)
+	}
+
+	cancel()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(3 * time.Second):
+		t.Fatal("the open stream delays the shutdown")
+	}
+	if _, err := io.Copy(io.Discard, events); err != nil {
+		t.Errorf("the stream was cut: %v", err)
 	}
 }
