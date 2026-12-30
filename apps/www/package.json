@@ -11,6 +11,7 @@
   },
   "dependencies": {
     "@peru-ruc-lookup/i18n": "workspace:*",
+    "@peru-ruc-lookup/ui": "workspace:*",
     "@ridemountainpig/svgl-react": "catalog:",
     "gsap": "catalog:",
     "lucide-react": "catalog:",

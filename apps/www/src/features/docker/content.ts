@@ -14,10 +14,15 @@ function commands(steps: readonly [string, string, string, string]) {
   return `# ${configuration}
 repo=SebastianUrdaneguiBisalaya/peru-ruc-lookup/main
 curl -fsSLO https://raw.githubusercontent.com/$repo/docker-compose.yml
-curl -fsSL -o .env https://raw.githubusercontent.com/$repo/.env.example
+curl -fsSLO https://raw.githubusercontent.com/$repo/.env.example
 
 # ${adminKey}
-openssl rand -hex 32
+export API_ADMIN_KEY=$(openssl rand -hex 32)
+(
+  umask 077
+  grep -v '^API_ADMIN_KEY=' .env.example > .env
+  printf 'API_ADMIN_KEY=%s\\n' "$API_ADMIN_KEY" >> .env
+)
 
 # ${start}
 docker compose pull
@@ -28,6 +33,7 @@ curl -X POST http://localhost:8080/v1/keys \\
   -H "Authorization: Bearer $API_ADMIN_KEY" \\
   -H "Content-Type: application/json" \\
   -d '{"name":"billing","scope":"read"}'
+read -rs API_KEY < /dev/tty
 curl -H "Authorization: Bearer $API_KEY" \\
   http://localhost:8080/v1/ruc/20131312955`;
 }
@@ -36,7 +42,7 @@ export const content: Localized<DockerContent> = {
   es: {
     title: "Descarga, inicia, consulta",
     requirements:
-      "Funciona en amd64 y arm64. Reserva 1\u00a0GB de memoria y 10\u00a0GB de disco libre. La primera sincronización empieza sola y tarda unos minutos.",
+      "La API funciona en amd64 y arm64. Reserva 1\u00a0GB de memoria y 10\u00a0GB de disco libre. La primera sincronización empieza sola y tarda unos minutos. Para añadir el servidor MCP, configura COMPOSE_PROFILES=mcp en .env. La plataforma web se ejecuta por separado desde el código fuente.",
     copy: {
       idle: "Copiar los comandos",
       copied: "Copiado",
@@ -44,23 +50,23 @@ export const content: Localized<DockerContent> = {
     },
     commandsLabel: "Comandos para desplegar y hacer la primera consulta",
     commands: commands([
-      "Descarga el archivo de Compose y la configuración",
-      "Guarda el resultado en .env como API_ADMIN_KEY",
+      "En una carpeta nueva, descarga Compose y la configuración",
+      "Genera y guarda la clave del propietario",
       "Descarga las imágenes e inicia",
-      "Crea una clave y consulta un RUC con ella",
+      "Espera la primera sincronización. Crea una clave y pega su secreto cuando se ejecute read",
     ]),
   },
   en: {
     title: "Pull, start, ask",
     requirements:
-      "Works on amd64 and arm64. Plan for 1\u00a0GB of memory and 10\u00a0GB of free disk. The first sync runs on its own and takes a few minutes.",
+      "The API runs on amd64 and arm64. Plan for 1\u00a0GB of memory and 10\u00a0GB of free disk. The first sync runs on its own and takes a few minutes. Set COMPOSE_PROFILES=mcp in .env to include the MCP server. Run the web platform separately from source.",
     copy: { idle: "Copy the commands", copied: "Copied", failed: "Could not copy" },
     commandsLabel: "Commands to deploy and make the first lookup",
     commands: commands([
-      "Get the Compose file and the configuration",
-      "Put the result in .env as API_ADMIN_KEY",
+      "In a new directory, get the Compose file and configuration",
+      "Generate and save the owner key",
       "Pull the images and start",
-      "Create a key, then look up a RUC with its secret",
+      "After the first sync, create a key and paste its secret when read runs",
     ]),
   },
 };

@@ -15,7 +15,7 @@ export function Numbers({ lang }: SectionProps) {
       <div role="img" aria-label={`${text.chart}: ${summary.join(", ")}.`} className="mt-16">
         <Reveal
           effect="count"
-          className="grid grid-cols-[repeat(auto-fill,minmax(20px,1fr))] gap-[3px] sm:grid-cols-[repeat(auto-fill,minmax(30px,1fr))]"
+          className="[&>span:last-child]:[clip-path:inset(0_50%_0_0)] grid grid-cols-[repeat(auto-fill,minmax(20px,1fr))] gap-[3px] sm:grid-cols-[repeat(auto-fill,minmax(30px,1fr))]"
         >
           <Squares colors={secondColors()} />
         </Reveal>
@@ -31,7 +31,7 @@ export function Numbers({ lang }: SectionProps) {
           </div>
         ))}
       </dl>
-      <div className="mt-26 grid grid-cols-3 items-end gap-5 md:grid-cols-4">
+      <div className="mt-26 grid grid-cols-2 items-end gap-5 md:grid-cols-3">
         <div className="col-span-full self-start md:col-span-1">
           <h3 className="mb-2.5 text-lg leading-tight font-semibold">{text.disk.title}</h3>
           <p className="max-w-[22em]">{text.disk.description}</p>
@@ -44,7 +44,7 @@ export function Numbers({ lang }: SectionProps) {
             >
               <Squares colors={Array.from({ length: squares }, () => color)} />
             </div>
-            {/* Two lines on phones, so that the three charts share their base. */}
+            {/* Two lines on phones, so that both charts share their base. */}
             <p className="mt-3.5 min-h-[4.5em] max-md:text-sm md:min-h-0">
               {size}
               <br />

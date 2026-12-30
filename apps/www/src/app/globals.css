@@ -1,4 +1,5 @@
 @import "tailwindcss";
+@source "../../../../packages/ui/src/components/{badge,button,select,table}.tsx";
 
 @theme {
   --color-ground: #f6f6f6;

@@ -6,12 +6,22 @@ import type { ReactNode } from "react";
 
 interface RevealProps {
   /** "wipe" uncovers the row from the left; "count" lights the squares one by one. */
-  effect: "wipe" | "count";
+  effect: "wipe" | "count" | "conversation";
   className: string;
   children: ReactNode;
 }
 
 function play(element: HTMLElement, effect: RevealProps["effect"]) {
+  if (effect === "conversation") {
+    gsap.from(element.querySelectorAll(":scope > div > *"), {
+      opacity: 0,
+      y: 6,
+      duration: 0.35,
+      stagger: 0.55,
+      clearProps: "opacity,transform",
+    });
+    return;
+  }
   if (effect === "wipe") {
     gsap.fromTo(
       element,

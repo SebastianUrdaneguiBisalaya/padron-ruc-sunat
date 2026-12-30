@@ -11,8 +11,8 @@ export const content: Localized<HeaderContent> = {
   es: {
     main: "Principal",
     sections: [
-      { id: "problem", name: "Problema" },
-      { id: "inside", name: "Por dentro" },
+      { id: "features", name: "Funciones" },
+      { id: "mcp", name: "MCP" },
       { id: "sdks", name: "SDK" },
       { id: "numbers", name: "Cifras" },
     ],
@@ -22,8 +22,8 @@ export const content: Localized<HeaderContent> = {
   en: {
     main: "Main",
     sections: [
-      { id: "problem", name: "Problem" },
-      { id: "inside", name: "Inside" },
+      { id: "features", name: "Features" },
+      { id: "mcp", name: "MCP" },
       { id: "sdks", name: "SDKs" },
       { id: "numbers", name: "Numbers" },
     ],

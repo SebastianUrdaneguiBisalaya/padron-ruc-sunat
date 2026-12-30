@@ -30,10 +30,12 @@ interface Seo {
 
 const seo: Localized<Seo> = {
   es: {
-    title: "Peru RUC Lookup: API para consultar RUC de SUNAT",
+    title: "Peru RUC Lookup: consulta masiva de RUC y API autohospedada",
     description:
-      "API de código abierto para consultar RUC del Perú desde tu propio servidor. Usa el padrón reducido de SUNAT, SQLite y Docker, con SDK para TypeScript, Python y Go.",
+      "Consulta el padrón de SUNAT por RUC o razón social. Procesa listas CSV desde la web o integra tu propia API con MCP y SDK para TypeScript, Python y Go.",
     keywords: [
+      "MCP",
+      "CSV",
       "consulta RUC",
       "API RUC",
       "SUNAT",
@@ -45,10 +47,19 @@ const seo: Localized<Seo> = {
     locale: "es_PE",
   },
   en: {
-    title: "Peru RUC Lookup: self-hosted API for SUNAT data",
+    title: "Peru RUC Lookup: bulk RUC lookup and self-hosted API",
     description:
-      "Open source API to look up Peruvian taxpayers by RUC from your own server. Built on SUNAT's daily registry, SQLite and Docker, with TypeScript, Python and Go SDKs.",
-    keywords: ["Peru RUC lookup", "RUC API", "SUNAT", "Peruvian taxpayers", "SQLite", "Docker"],
+      "Search SUNAT’s registry by RUC or name. Check CSV files on the web or connect to your own API with MCP and SDKs for TypeScript, Python and Go.",
+    keywords: [
+      "MCP",
+      "CSV",
+      "Peru RUC lookup",
+      "RUC API",
+      "SUNAT",
+      "Peruvian taxpayers",
+      "SQLite",
+      "Docker",
+    ],
     locale: "en_US",
   },
 };
@@ -91,6 +102,8 @@ export function buildStructuredData(lang: Lang): string {
     url: new URL(languagePaths[lang], siteUrl).href,
     image: new URL("/apple-icon.png", siteUrl).href,
     inLanguage: lang,
+    version: "0.2.0",
+    isAccessibleForFree: true,
     codeRepository: links.repository,
     programmingLanguage: ["Go", "TypeScript", "Python"],
     license: "https://opensource.org/license/mit",
