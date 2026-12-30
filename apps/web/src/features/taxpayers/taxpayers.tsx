@@ -6,8 +6,8 @@ import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useCallback } from "react";
 
 import { PageHeader } from "@/components/page-header";
-import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
+import { timeZone } from "@/utils/day";
 
 import { useRegistry, useTaxpayers } from "./queries";
 import { SearchForm } from "./search-form";
@@ -50,7 +50,6 @@ function Header() {
   if (total !== undefined) {
     const count = formatNumber(lang, total);
     const synced = sync?.status === "succeeded" || sync?.status === "unchanged";
-
     description =
       synced && sync.finishedAt
         ? texts.synced(count, formatDate(lang, sync.finishedAt, { timeZone }))

@@ -148,7 +148,9 @@ paths:
         '500': { $ref: '#/components/responses/InternalError' }
     put:
       operationId: updateSyncSchedule
-      summary: Replace the schedule immediately and persist it across restarts
+      summary: Replace the schedule immediately and persist it across restarts, with write or admin scope
+      security:
+        - bearer: [write]
       requestBody:
         required: true
         content:

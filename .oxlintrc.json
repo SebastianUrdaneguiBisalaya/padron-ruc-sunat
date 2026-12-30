@@ -44,6 +44,7 @@
         "jsx-a11y/label-has-associated-control": "off",
         "react/jsx-no-constructed-context-values": "off",
         "react/no-array-index-key": "off",
+        "react/no-unstable-nested-components": "off",
         "react/set-state-in-effect": "off"
       }
     }

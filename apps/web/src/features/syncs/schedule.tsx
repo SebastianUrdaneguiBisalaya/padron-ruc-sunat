@@ -17,8 +17,8 @@ import { useState } from "react";
 import { Choice } from "@/components/choice";
 import { ListFailed, ListLoading } from "@/components/list-state";
 import { request } from "@/lib/request";
-import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
+import { timeZone } from "@/utils/day";
 
 import { scheduleSchema } from "./schemas";
 

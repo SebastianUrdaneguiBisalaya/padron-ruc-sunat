@@ -6,7 +6,7 @@ import type { Permission } from "../src/roles.ts";
 const allowed: Record<Permission, string[]> = {
   "platform:use": ["read", "write", "admin"],
   "registry:sync": ["write", "admin"],
-  "registry:schedule": ["admin"],
+  "registry:schedule": ["write", "admin"],
   "team:manage": ["admin"],
   "keys:manage-all": ["admin"],
 };

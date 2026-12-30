@@ -74,7 +74,7 @@ share goes to `components`, `providers`, `lib` or `utils`. The components, colou
 
 Every team member can follow the latest sync and browse history at `/syncs`. The page uses
 server-sent events and checks the latest state periodically. Writers and administrators can
-start syncs. Only administrators can change the schedule. The platform sends the member ID
+start syncs and change the schedule. The platform sends the member ID
 to the API and resolves it to an email locally while the member belongs to the team.
 
 Dates are displayed in Lima time. For example, `/syncs?lang=en&from=2026-12-01&to=2026-12-31&page=2`

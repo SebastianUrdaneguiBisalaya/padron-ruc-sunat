@@ -98,7 +98,7 @@ func (c *Client) GetSyncSchedule(ctx context.Context) (SyncSchedule, error) {
 	return c.schedule(ctx, "GET", nil)
 }
 
-// UpdateSyncSchedule replaces the active schedule using the owner key.
+// UpdateSyncSchedule replaces the active schedule. It needs the write scope.
 func (c *Client) UpdateSyncSchedule(ctx context.Context, expression, timezone string) (SyncSchedule, error) {
 	body, err := json.Marshal(map[string]string{"expression": expression, "timezone": timezone})
 	if err != nil {

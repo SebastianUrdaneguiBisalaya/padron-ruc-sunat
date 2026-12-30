@@ -137,7 +137,7 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `GET /v1/ruc` | `read` | List the registry in pages, or search it by name |
 | `GET /v1/syncs` | `read` | List sync history, newest first |
 | `GET /v1/syncs/schedule` | `read` | Get the active expression, time zone and next run |
-| `PUT /v1/syncs/schedule` | `admin` | Save and apply a new schedule |
+| `PUT /v1/syncs/schedule` | `write` | Save and apply a new schedule |
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
 | `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
@@ -323,7 +323,7 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 
 ### Start and follow a sync
 
-The API uses `SYNC_SCHEDULE` and `SYNC_TIMEZONE` until an administrator saves a schedule.
+The API uses `SYNC_SCHEDULE` and `SYNC_TIMEZONE` until someone with the `write` scope saves a schedule.
 Send `{"expression":"0 6 * * *","timezone":"America/Lima"}` to `PUT /v1/syncs/schedule`.
 The response includes `next_run`. An invalid schedule returns 400 and leaves the previous one active.
 Changing the schedule keeps any running sync going. Back up `<database>.sync.db` with the other

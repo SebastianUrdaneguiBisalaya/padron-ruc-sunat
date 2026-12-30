@@ -137,7 +137,8 @@ func TestSyncs(t *testing.T) {
 	check(start(ownerKey), 503, code("shutting_down"))
 	syncs.err = errors.New("unexpected")
 	check(start(ownerKey), 500, code("internal_error"))
-	check(request(router, "PUT", "/v1/syncs/schedule", tokens[keys.Write], ""), 403, code("forbidden"))
+	check(request(router, "PUT", "/v1/syncs/schedule", tokens[keys.Read], ""), 403, code("forbidden"))
+	check(request(router, "PUT", "/v1/syncs/schedule", tokens[keys.Write], ""), 400, code("invalid_body"))
 	check(request(router, "POST", "/v1/syncs", tokens[keys.Write], `{"member":"fake"}`), 403, code("forbidden"))
 	syncs.err = nil
 	request(router, "POST", "/v1/syncs", ownerKey, `{"member":"123"}`)

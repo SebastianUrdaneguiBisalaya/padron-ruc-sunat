@@ -1,5 +1,6 @@
 import { afterAll, test, expect } from "bun:test";
 
+import { durationOf, periodOf } from "../src/features/syncs/period.ts";
 import { startPlatform } from "./platform.ts";
 const run = {
   status: "running",
@@ -45,10 +46,10 @@ test("only writers can start and conflicts follow the existing run", async () =>
   expect(result.body.status).toBe("running");
   expect(sent).toEqual({ member: ids.write });
 });
-test("only administrators can update the schedule", async () => {
+test("only writers can update the schedule", async () => {
   const body = { expression: "0 1 * * *", timezone: "UTC" };
-  expect((await call("syncs/schedule", "PATCH", { as: "write", body })).status).toBe(403);
-  expect((await call("syncs/schedule", "PATCH", { as: "admin", body })).body).toMatchObject(body);
+  expect((await call("syncs/schedule", "PATCH", { as: "read", body })).status).toBe(403);
+  expect((await call("syncs/schedule", "PATCH", { as: "write", body })).body).toMatchObject(body);
 });
 test("filter and pagination reach the API and former members stay anonymous", async () => {
   const result = await call("syncs", "GET", {
@@ -78,4 +79,17 @@ test("a dropped upstream stream reconnects and returns the failure", async () =>
   expect(text).toContain("running");
   expect(text).toContain("failed");
   expect(text).toContain("offline");
+});
+
+test("a link with wrong dates is not a filter", () => {
+  expect(periodOf("2026-12-30", "2026-12-30")).toEqual({ from: "2026-12-30", to: "2026-12-30" });
+  expect(periodOf("2026-02-30", "")).toEqual({ from: "", to: "" });
+  expect(periodOf("2026-12-31", "2026-12-30")).toEqual({ from: "2026-12-31", to: "" });
+});
+test.each([
+  ["2026-12-30T10:00:00.400Z", "0 s"],
+  ["2026-12-30T10:05:12Z", "5 min 12 s"],
+  ["2026-12-30T11:00:00Z", "1 h 0 min 0 s"],
+])("the duration until %s is %s", (end, text) => {
+  expect(durationOf(run.started_at, end)).toBe(text);
 });

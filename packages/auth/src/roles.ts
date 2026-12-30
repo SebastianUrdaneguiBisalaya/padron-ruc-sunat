@@ -13,7 +13,7 @@ const permissions = {
   /** Use the platform: look up taxpayers and manage the own keys. */
   "platform:use": "read",
   "registry:sync": "write",
-  "registry:schedule": "admin",
+  "registry:schedule": "write",
   "team:manage": "admin",
   /** See and manage the keys of everyone, and their usage. */
   "keys:manage-all": "admin",

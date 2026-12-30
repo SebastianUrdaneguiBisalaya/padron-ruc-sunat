@@ -27,7 +27,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.Handle("POST /v1/ruc/batch", a.count(keys.Read, "lookup_many", a.lookupMany))
 	mux.Handle("GET /v1/syncs", a.require(keys.Read, a.history))
 	mux.Handle("GET /v1/syncs/schedule", a.require(keys.Read, a.schedule))
-	mux.Handle("PUT /v1/syncs/schedule", a.require(keys.Admin, a.changeSchedule))
+	mux.Handle("PUT /v1/syncs/schedule", a.require(keys.Write, a.changeSchedule))
 	mux.Handle("POST /v1/syncs", a.withKey(keys.Write, "start_sync", a.startSync))
 	mux.Handle("GET /v1/syncs/latest", a.require(keys.Read, a.latestSync))
 	mux.Handle("GET /v1/syncs/latest/events", a.require(keys.Read, a.syncEvents))

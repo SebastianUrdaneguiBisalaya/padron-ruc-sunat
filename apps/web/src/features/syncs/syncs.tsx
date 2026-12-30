@@ -12,10 +12,11 @@ import { Pager } from "@/components/pager";
 import { ProgressText } from "@/components/progress-text";
 import { StatusBadge } from "@/components/status-badge";
 import { request } from "@/lib/request";
-import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
+import { timeZone } from "@/utils/day";
 
-import { useHistoryFilter } from "./date-filter";
+import { DateFilter, useHistoryFilter } from "./date-filter";
+import { durationOf } from "./period";
 import { useSync } from "./queries";
 import { Schedule } from "./schedule";
 import { historySchema, PAGE_SIZE } from "./schemas";
@@ -99,16 +100,11 @@ function historyColumns(lang: ReturnType<typeof useLang>) {
       cell: ({ getValue }) => date(getValue()),
     }),
     table.accessor(
-      (row) =>
-        row.finishedAt ? (Date.parse(row.finishedAt) - Date.parse(row.startedAt)) / 1000 : null,
+      ({ startedAt, finishedAt }) => (finishedAt ? durationOf(startedAt, finishedAt) : "—"),
       {
         id: "duration",
         header: t.duration,
         meta: secondary,
-        cell: ({ getValue }) => {
-          const seconds = getValue();
-          return seconds === null ? "—" : formatNumber(lang, seconds) + " s";
-        },
       },
     ),
   ]);
@@ -116,7 +112,7 @@ function historyColumns(lang: ReturnType<typeof useLang>) {
 function History() {
   const lang = useLang();
   const t = syncTexts[lang];
-  const { page, query, onPage, control } = useHistoryFilter();
+  const { page, from, to, query, onPage, onPeriod } = useHistoryFilter();
   const { data, isError, refetch } = useQuery({
     queryKey: ["syncs", "history", query],
     queryFn: ({ signal }) => request("/syncs?" + query, { schema: historySchema, signal }),
@@ -125,7 +121,7 @@ function History() {
   return (
     <section className="grid min-w-0 gap-3">
       <h2 className="text-sm font-medium">{t.history}</h2>
-      {control}
+      <DateFilter from={from} to={to} onPeriod={onPeriod} />
       {data ? (
         <>
           {data.items.length ? (

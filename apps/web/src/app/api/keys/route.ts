@@ -5,7 +5,7 @@ import { list, ownersOf, stateOf } from "@/features/keys/server";
 import { getApi } from "@/lib/api";
 import { getAuth } from "@/lib/auth";
 import { route, RouteError } from "@/lib/route";
-import { timeZone } from "@/lib/time-zone";
+import { timeZone } from "@/utils/day";
 
 export const GET = route("platform:use", async ({ member, request }) => {
   const { items, total } = await list(member, request, (options) =>
