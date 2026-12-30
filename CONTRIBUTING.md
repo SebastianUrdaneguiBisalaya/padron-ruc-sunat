@@ -19,7 +19,7 @@ You need:
 | Tool | Version | Used for |
 | --- | --- | --- |
 | [Go](https://go.dev/dl/) | 1.26.1 or later | API and Go SDK |
-| [Bun](https://bun.sh) | 1.4.2 | MCP server, TypeScript SDK, web platform and landing page |
+| [Bun](https://bun.sh) | 1.5.0 | MCP server, TypeScript SDK, web platform and landing page |
 | [uv](https://docs.astral.sh/uv/) | A recent version | Python SDK. It installs Python if needed. |
 | [Docker](https://docs.docker.com/get-docker/) with Compose | A recent version | Production images (optional) |
 
