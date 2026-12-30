@@ -28,7 +28,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s CMD ["/api", "healthc
 ENTRYPOINT ["/api"]
 
 # ---------- MCP ----------
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.2-alpine AS mcp-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0-alpine AS mcp-build
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
 COPY apps/mcp/package.json ./apps/mcp/
@@ -39,7 +39,7 @@ COPY apps/mcp ./apps/mcp
 COPY sdks/typescript ./sdks/typescript
 RUN bun run build
 
-FROM oven/bun:1.4.2-alpine AS mcp
+FROM oven/bun:1.5.0-alpine AS mcp
 LABEL org.opencontainers.image.source=https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup \
       org.opencontainers.image.licenses=MIT
 ENV NODE_ENV=production
@@ -52,7 +52,7 @@ HEALTHCHECK --interval=30s --timeout=5s --start-period=10s \
 CMD ["bun", "index.js"]
 
 # ---------- Web ----------
-FROM --platform=$BUILDPLATFORM oven/bun:1.4.2-alpine AS web-build
+FROM --platform=$BUILDPLATFORM oven/bun:1.5.0-alpine AS web-build
 WORKDIR /src
 COPY package.json bun.lock bunfig.toml tsconfig.base.json ./
 COPY apps/web/package.json ./apps/web/
