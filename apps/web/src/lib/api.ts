@@ -29,6 +29,8 @@ export function getApi(): Client {
 /** How the platform answers the problems that the API explains. */
 const failures: Record<string, { status: number; code: string }> = {
   invalid_ruc: { status: 400, code: "invalid_ruc" },
+  key_not_found: { status: 404, code: "not_found" },
+  invalid_key: { status: 400, code: "invalid_request" },
   invalid_query: { status: 400, code: "invalid_search" },
   ruc_not_found: { status: 404, code: "ruc_not_found" },
   no_data: { status: 503, code: "no_data" },

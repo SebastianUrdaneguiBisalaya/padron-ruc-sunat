@@ -29,6 +29,12 @@ const store: { limit?: ReturnType<typeof createRateLimit> } = ((
 
 const failure = (status: number, code: string) => answer({ code }, status);
 
+export class RouteError extends Error {
+  constructor(readonly code: "forbidden" | "not_found") {
+    super(code);
+  }
+}
+
 function answer(body: unknown, status = 200) {
   const headers = { "Cache-Control": "no-store" };
   return body === undefined
@@ -64,6 +70,9 @@ export function route<Params = unknown>(
     } catch (error) {
       // The person has already moved on, for example to another search.
       if (request.signal.aborted) return failure(499, "unknown");
+      if (error instanceof RouteError) {
+        return failure(error.code === "forbidden" ? 403 : 404, error.code);
+      }
       if (isTeamError(error)) {
         if (error.cause) console.error(error.message, error.cause);
         return failure(error.status, error.code);
