@@ -3,6 +3,7 @@ import { defineTexts } from "../texts.ts";
 /** By the code that the platform answers. */
 export const errorTexts = defineTexts({
   en: {
+    invalid_schedule: "Check the five cron fields and the time zone.",
     unknown: "Something went wrong. Try again.",
     offline: "The platform does not answer. Check your connection.",
     forbidden: "Your role does not allow this.",
@@ -19,6 +20,7 @@ export const errorTexts = defineTexts({
     email_not_sent: "The invitation is valid, but the email was not sent. Copy the link.",
   },
   es: {
+    invalid_schedule: "Revisa los cinco campos de cron y la zona horaria.",
     unknown: "Algo salió mal. Inténtalo otra vez.",
     offline: "La plataforma no responde. Revisa tu conexión.",
     forbidden: "Tu rol no permite hacer esto.",

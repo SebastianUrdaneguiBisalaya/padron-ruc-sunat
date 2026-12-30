@@ -18,12 +18,15 @@ import (
 )
 
 type fakeSyncs struct {
+	*sync.Scheduler
+	actor  sync.Actor
 	last   *sync.State
 	err    error
 	starts int
 }
 
-func (f *fakeSyncs) Start() (sync.State, error) {
+func (f *fakeSyncs) Start(actor sync.Actor) (sync.State, error) {
+	f.actor = actor
 	f.starts++
 	if f.err != nil {
 		return sync.State{}, f.err
@@ -134,7 +137,18 @@ func TestSyncs(t *testing.T) {
 	check(start(ownerKey), 503, code("shutting_down"))
 	syncs.err = errors.New("unexpected")
 	check(start(ownerKey), 500, code("internal_error"))
-	check(request(router, "GET", "/v1/syncs", ownerKey, ""), 405, code("method_not_allowed"))
+	check(request(router, "PUT", "/v1/syncs/schedule", tokens[keys.Read], ""), 403, code("forbidden"))
+	check(request(router, "PUT", "/v1/syncs/schedule", tokens[keys.Write], ""), 400, code("invalid_body"))
+	check(request(router, "POST", "/v1/syncs", tokens[keys.Write], `{"member":"fake"}`), 403, code("forbidden"))
+	syncs.err = nil
+	request(router, "POST", "/v1/syncs", ownerKey, `{"member":"123"}`)
+	if syncs.actor.Source != "member" || syncs.actor.Identity != "123" {
+		t.Fatal(syncs.actor)
+	}
+	start(tokens[keys.Write])
+	if syncs.actor.Identity == "" || syncs.actor.Name != "test" {
+		t.Fatal(syncs.actor)
+	}
 	check(request(router, "POST", "/v1/syncs/latest", ownerKey, ""), 405, code("method_not_allowed"))
 }
 
@@ -288,5 +302,30 @@ func TestSyncEventsClientLeaves(t *testing.T) {
 	case <-done:
 	case <-time.After(5 * time.Second):
 		t.Fatal("the stream goes on without a client")
+	}
+}
+
+type historyRecorder struct {
+	fakeSyncs
+	from, to      time.Time
+	limit, offset int
+}
+
+func (h *historyRecorder) History(_ context.Context, from, to time.Time, limit, offset int) ([]sync.State, int, error) {
+	h.from, h.to, h.limit, h.offset = from, to, limit, offset
+	return nil, 0, nil
+}
+func TestHistoryDays(t *testing.T) {
+	_, registry, store := setupRouter(t)
+	h := &historyRecorder{}
+	router := NewRouter(store, registry, h)
+	for _, q := range []string{"from=2026-02-29", "from=2026-04-01&to=2026-03-31", "limit=101", "offset=-1"} {
+		if w := request(router, "GET", "/v1/syncs?"+q, ownerKey, ""); w.Code != 400 {
+			t.Fatal(q, w.Code)
+		}
+	}
+	w := request(router, "GET", "/v1/syncs?from=2026-12-31&to=2026-12-31&limit=4&offset=8", ownerKey, "")
+	if w.Code != 200 || h.from.UTC().Format(time.RFC3339) != "2026-12-31T05:00:00Z" || h.to.UTC().Format(time.RFC3339) != "2027-01-01T05:00:00Z" || h.limit != 4 || h.offset != 8 {
+		t.Fatal(w.Code, h)
 	}
 }

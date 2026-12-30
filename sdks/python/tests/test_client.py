@@ -399,6 +399,29 @@ def test_syncs() -> None:
 
     def handle(req: httpx.Request) -> httpx.Response:
         nonlocal posts
+        if req.url.path == "/v1/syncs/schedule":
+            if req.method == "PUT":
+                assert json.loads(req.content) == {"expression": "0 6 * * *", "timezone": "UTC"}
+            return httpx.Response(
+                200,
+                json={
+                    "expression": "0 6 * * *",
+                    "timezone": "UTC",
+                    "next_run": "2026-12-29T06:00:00Z",
+                },
+            )
+        if req.url.path == "/v1/syncs" and req.method == "GET":
+            assert req.url.params["from"] == "2026-12-28"
+            return httpx.Response(
+                200,
+                json={
+                    "items": [{**failed, "actor": {"source": "member", "identity": "123"}}],
+                    "total": 1,
+                },
+            )
+        if req.method == "POST" and req.content:
+            assert json.loads(req.content) == {"member": "123"}
+            return httpx.Response(202, json=running)
         if req.method == "POST":
             assert req.url.path == "/v1/syncs"
             posts += 1
@@ -418,6 +441,9 @@ def test_syncs() -> None:
                 client.start_sync()
             assert exc.value.status == status
         assert posts == 3
+        assert client.start_sync_as("123") == started
+        assert client.list_syncs(from_=date(2026, 12, 28)).items[0].actor.identity == "123"
+        assert client.update_sync_schedule("0 6 * * *", "UTC") == client.get_sync_schedule()
         latest = client.latest_sync()
         assert latest.status == "failed" and latest.error == "network down"
 
@@ -429,6 +455,14 @@ def test_syncs() -> None:
             AsyncClient("writer", http_client=http) as client,
         ):
             assert await client.start_sync() == started
+            assert await client.start_sync_as("123") == started
+            assert (await client.list_syncs(from_=date(2026, 12, 28))).items[
+                0
+            ].actor.identity == "123"
+            assert (
+                await client.update_sync_schedule("0 6 * * *", "UTC")
+                == await client.get_sync_schedule()
+            )
             assert await client.latest_sync() == latest
 
     asyncio.run(run())

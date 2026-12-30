@@ -421,13 +421,13 @@ func validCount[T int | int64](raw json.RawMessage, value T) bool {
 // StartSync starts a sync in the background. It needs a key with the Write scope
 // and fails with status 409 if a sync is already running. It never retries.
 func (c *Client) StartSync(ctx context.Context) (Sync, error) {
-	return c.sync(ctx, "POST", "/v1/syncs", 202)
+	return c.sync(ctx, "POST", "/v1/syncs", 202, nil)
 }
 
 // LatestSync returns the running or most recent sync. Its error matches ErrNotFound if
 // there has been none.
 func (c *Client) LatestSync(ctx context.Context) (Sync, error) {
-	return c.sync(ctx, "GET", "/v1/syncs/latest", 200)
+	return c.sync(ctx, "GET", "/v1/syncs/latest", 200, nil)
 }
 
 // watchAttempts is how many connections in a row may fail before giving up.
@@ -536,9 +536,9 @@ func (c *Client) watch(ctx context.Context, yield func(Sync) bool) (time.Duratio
 	return 0, &NetworkError{err}
 }
 
-func (c *Client) sync(ctx context.Context, method, path string, status int) (Sync, error) {
+func (c *Client) sync(ctx context.Context, method, path string, status int, body []byte) (Sync, error) {
 	var data json.RawMessage
-	if err := c.do(ctx, method, path, nil, status, &data); err != nil {
+	if err := c.do(ctx, method, path, body, status, &data); err != nil {
 		return Sync{}, err
 	}
 	var result Sync

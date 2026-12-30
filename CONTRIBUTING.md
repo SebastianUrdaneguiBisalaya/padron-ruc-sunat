@@ -19,7 +19,7 @@ You need:
 | Tool | Version | Used for |
 | --- | --- | --- |
 | [Go](https://go.dev/dl/) | 1.26.1 or later | API and Go SDK |
-| [Bun](https://bun.sh) | 1.4.2 | MCP server and TypeScript SDK |
+| [Bun](https://bun.sh) | 1.4.2 | MCP server, TypeScript SDK, web platform and landing page |
 | [uv](https://docs.astral.sh/uv/) | A recent version | Python SDK. It installs Python if needed. |
 | [Docker](https://docs.docker.com/get-docker/) with Compose | A recent version | Production images (optional) |
 
@@ -46,6 +46,27 @@ With an empty database it immediately downloads the full registry, about 400 MB.
 another terminal, `make dev-mcp` starts the MCP server on port 3000.
 
 `make dev-api` does not read `.env`: export any other variable that you want to change.
+
+### Run the web platform locally
+
+The platform needs the API, and a key of [Resend](https://resend.com) or an OAuth client of Google
+to sign in. Write its configuration in `apps/web/.env`, which Git ignores:
+
+```ini
+WEB_URL=http://localhost:3001
+WEB_AUTH_SECRET=      # openssl rand -hex 32
+WEB_ADMIN_EMAILS=you@example.com
+WEB_RESEND_API_KEY=   # and WEB_EMAIL_FROM, or the two variables of Google
+WEB_EMAIL_FROM=
+API_ADMIN_KEY=        # the one that you exported for the API
+```
+
+With the API running, `make dev-web` starts the platform at <http://localhost:3001>. The README
+describes [every variable](README.md#variables-of-the-platform), and the
+[guide of the platform](apps/web/README.md) its sign-in and structure. The tests need none of this:
+they use a simulated API and send no emails.
+
+`make dev-www` starts the landing page, which needs no configuration.
 
 ## Commands
 
@@ -76,7 +97,11 @@ another terminal, `make dev-mcp` starts the MCP server on port 3000.
 | --- | --- |
 | `apps/api` | HTTP API and registry sync (Go) |
 | `apps/mcp` | Optional MCP server (TypeScript) |
+| `apps/web` | Web platform for the team of a deployment (Next.js) |
 | `apps/www` | Landing page (Next.js) |
+| `packages/auth` | Sign-in, team and roles of the web platform |
+| `packages/i18n` | Languages and formats of both websites, and the texts of the web platform |
+| `packages/ui` | shadcn/ui components, styles and themes of the web platform |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Client SDKs |
 | `benchmarks` | Measured sync results |
 | `openapi.yaml` | API contract |
@@ -91,6 +116,11 @@ conventions of each language. Read the sections that affect your change.
 - Add tests for behavior that can break. Tests must never call SUNAT: use small fixtures
   with invented taxpayers.
 - When you change the API, update `openapi.yaml` and the three SDKs in the same pull request.
+- In the web platform, write every text in English and Spanish, keep the filters and the pages in the
+  URL, and show the dates in Lima time.
+- Build the views with the components of `packages/ui`, without editing them. If one is missing, say
+  so in the issue: only the maintainer adds components.
+- After a change to the interface, look at it on a computer and on a phone, with both themes.
 - Prefer the standard library to a new dependency. Pin exact versions and commit the lock
   files. The runtime dependencies of the Python SDK use compatible ranges instead.
 - Never commit secrets, databases or registry files.

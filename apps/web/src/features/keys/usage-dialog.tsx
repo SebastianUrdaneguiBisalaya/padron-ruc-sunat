@@ -8,16 +8,18 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@peru-ruc-lookup/ui/components/dialog";
-import { Input } from "@peru-ruc-lookup/ui/components/input";
+import { Field, FieldLabel } from "@peru-ruc-lookup/ui/components/field";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 
+import { Choice } from "@/components/choice";
+import { DatePicker } from "@/components/date-picker";
 import { ListLoading, ListFailed } from "@/components/list-state";
 import { useLang } from "@/providers/lang-provider";
+import { timeZone, today } from "@/utils/day";
 
-import { Choice } from "./choice";
 import { useUsage } from "./queries";
-import { ranges, measures, customSchema, timeZone } from "./schemas";
+import { ranges, measures, customSchema } from "./schemas";
 
 const parsers = {
   range: parseAsStringLiteral(ranges).withDefault("1"),
@@ -64,14 +66,16 @@ export function UsageDialog({ id, close }: { id: string; close: () => void }) {
         {custom && (
           <div className="flex flex-wrap gap-2">
             {(["from", "to"] as const).map((field) => (
-              <label key={field} className="min-w-0 flex-1 text-sm">
-                {t[field]}
-                <Input
-                  type="date"
+              <Field key={field} className="min-w-0 flex-1">
+                <FieldLabel htmlFor={`usage-${field}`}>{t[field]}</FieldLabel>
+                <DatePicker
+                  id={`usage-${field}`}
                   value={field === "from" ? from : to}
-                  onChange={(event) => void setView({ [field]: event.target.value })}
+                  min={field === "to" ? from : ""}
+                  max={field === "from" && to ? to : today()}
+                  onChange={(day) => void setView({ [field]: day })}
                 />
-              </label>
+              </Field>
             ))}
           </div>
         )}

@@ -135,6 +135,14 @@ page, err := client.ListTaxpayers(ctx, peruruc.ListOptions{Search: "garcia lopez
 The search ignores case, accents and punctuation. A word of three or more characters also
 matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
+### Schedule and history
+
+- `ListSyncs(ctx, options)` returns runs with their actors, newest first, and the total. The optional filters
+  (From, To, Limit, Offset) include both start dates in Lima. Use `YYYY-MM-DD` strings.
+- `GetSyncSchedule(ctx)` returns the expression, time zone and next run.
+- `UpdateSyncSchedule(ctx, expression, timezone)` saves a five-field cron expression and IANA zone, with the `write` scope.
+- `StartSyncAs(ctx, member)` attributes a run to a member ID with the owner key. Starts are never retried.
+
 ### Follow a sync
 
 ```go

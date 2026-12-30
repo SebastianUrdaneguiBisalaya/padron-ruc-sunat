@@ -167,6 +167,48 @@ export interface Sync {
   progress: SyncProgress | null;
 }
 
+const actorSchema = z.object({
+  source: z.enum(["startup", "schedule", "api_key", "member"]),
+  identity: z.string().optional(),
+  name: z.string().optional(),
+});
+const historySchema = z.object({
+  items: z.array(z.intersection(syncSchema, z.object({ actor: actorSchema }))),
+  total: z.int().nonnegative(),
+});
+const scheduleSchema = z
+  .object({
+    expression: z.string(),
+    timezone: z.string(),
+    next_run: z.iso.datetime({ offset: true }),
+  })
+  .transform(({ expression, timezone, next_run }) => ({
+    expression,
+    timezone,
+    nextRun: new Date(next_run),
+  }));
+export interface ListSyncsOptions {
+  from?: string;
+  to?: string;
+  limit?: number;
+  offset?: number;
+}
+export interface SyncSchedule {
+  expression: string;
+  timezone: string;
+  nextRun: Date;
+}
+export interface SyncPage {
+  items: (Sync & {
+    actor: {
+      source: "startup" | "schedule" | "api_key" | "member";
+      identity?: string | undefined;
+      name?: string | undefined;
+    };
+  })[];
+  total: number;
+}
+
 const idSchema = z.string().regex(/^[0-9a-f]{32}$/);
 // Version 0.1.0 of the API does not send the optional fields.
 const dateSchema = z.iso
@@ -533,6 +575,41 @@ export class Client {
    */
   async startSync(signal?: AbortSignal): Promise<Sync> {
     return this.#sync("POST", "/v1/syncs", 202, signal);
+  }
+
+  /** Start on behalf of a member with the owner key. */
+  async startSyncAs(member: string, signal?: AbortSignal): Promise<Sync> {
+    const result = syncSchema.safeParse(
+      await this.#request("POST", "/v1/syncs", 202, signal, JSON.stringify({ member })),
+    );
+    if (!result.success) throw new APIError(202);
+    return result.data;
+  }
+  /** Newest first, including both dates in Lima. */
+  async listSyncs(options: ListSyncsOptions = {}, signal?: AbortSignal): Promise<SyncPage> {
+    const { from, to, limit, offset } = options;
+    const result = historySchema.safeParse(
+      await this.#request("GET", withQuery("/v1/syncs", { from, to, limit, offset }), 200, signal),
+    );
+    if (!result.success) throw new APIError(200);
+    return result.data;
+  }
+  async getSyncSchedule(signal?: AbortSignal): Promise<SyncSchedule> {
+    return this.#schedule("GET", signal);
+  }
+  async updateSyncSchedule(
+    expression: string,
+    timezone: string,
+    signal?: AbortSignal,
+  ): Promise<SyncSchedule> {
+    return this.#schedule("PUT", signal, JSON.stringify({ expression, timezone }));
+  }
+  async #schedule(method: string, signal?: AbortSignal, body?: string): Promise<SyncSchedule> {
+    const result = scheduleSchema.safeParse(
+      await this.#request(method, "/v1/syncs/schedule", 200, signal, body),
+    );
+    if (!result.success) throw new APIError(200);
+    return result.data;
   }
 
   /** Returns the running or most recent sync. Fails with NotFoundError if there is none. */

@@ -94,10 +94,19 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 		return fmt.Errorf("create sync job: %w", err)
 	}
 
+	journal, err := job.OpenJournal(ctx, cfg.DatabasePath)
+	if err != nil {
+		return err
+	}
+	defer journal.Close()
+	scheduler, err := journal.Scheduler(ctx, cfg)
+	if err != nil {
+		return fmt.Errorf("load schedule: %w", err)
+	}
 	syncCtx, cancelSync := context.WithCancel(ctx)
 	server := &http.Server{
 		Addr:              listener.Addr().String(),
-		Handler:           httpapi.NewRouter(keyStore, store, syncs{syncCtx, job}),
+		Handler:           httpapi.NewRouter(keyStore, store, syncs{syncCtx, job, scheduler}),
 		ReadHeaderTimeout: 5 * time.Second,
 		ReadTimeout:       10 * time.Second,
 		WriteTimeout:      10 * time.Second,
@@ -107,7 +116,7 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
-		sync.Schedule(syncCtx, cfg.SyncSchedule, cfg.SyncTimezone, store.Complete(), job.Run)
+		scheduler.Run(syncCtx, store.Complete(), job.RunAs)
 	}()
 	defer func() {
 		cancelSync()
@@ -142,9 +151,10 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 type syncs struct {
 	ctx context.Context
 	job *sync.Job
+	*sync.Scheduler
 }
 
-func (s syncs) Start() (sync.State, error) { return s.job.Start(s.ctx) }
+func (s syncs) Start(actor sync.Actor) (sync.State, error) { return s.job.StartAs(s.ctx, actor) }
 
 func (s syncs) Last() (sync.State, bool) { return s.job.Last() }
 

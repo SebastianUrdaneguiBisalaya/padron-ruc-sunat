@@ -21,9 +21,10 @@ type Config struct {
 	Port         int `validate:"min=1,max=65535"`
 	DatabasePath string
 	// SyncWorkers is how many goroutines parse the padrón during a sync.
-	SyncWorkers  int `validate:"min=1,max=64"`
-	SyncSchedule cron.Schedule
-	SyncTimezone *time.Location
+	SyncWorkers    int `validate:"min=1,max=64"`
+	SyncExpression string
+	SyncSchedule   cron.Schedule
+	SyncTimezone   *time.Location
 	// AdminKey is the owner key. It must never be logged.
 	AdminKey string
 }
@@ -61,7 +62,8 @@ func Load(getenv func(string) string) (Config, error) {
 	}
 	cfg.SyncTimezone = loc
 	spec := cmp.Or(getenv("SYNC_SCHEDULE"), "0 6 * * *")
-	cfg.SyncSchedule, err = parseSchedule(spec, loc)
+	cfg.SyncExpression = spec
+	cfg.SyncSchedule, err = ParseSchedule(spec, loc)
 	if err != nil {
 		return Config{}, fmt.Errorf("invalid SYNC_SCHEDULE %q: %w", spec, err)
 	}
@@ -75,7 +77,7 @@ func Load(getenv func(string) string) (Config, error) {
 	return cfg, nil
 }
 
-func parseSchedule(spec string, loc *time.Location) (cron.Schedule, error) {
+func ParseSchedule(spec string, loc *time.Location) (cron.Schedule, error) {
 	// The parser handles TZ prefixes even with descriptors disabled, and
 	// slices past the end of a prefix without a following space.
 	if strings.Contains(spec, "=") {

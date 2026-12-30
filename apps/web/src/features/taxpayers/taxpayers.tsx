@@ -7,6 +7,7 @@ import { useCallback } from "react";
 
 import { PageHeader } from "@/components/page-header";
 import { useLang } from "@/providers/lang-provider";
+import { timeZone } from "@/utils/day";
 
 import { useRegistry, useTaxpayers } from "./queries";
 import { SearchForm } from "./search-form";
@@ -49,7 +50,6 @@ function Header() {
   if (total !== undefined) {
     const count = formatNumber(lang, total);
     const synced = sync?.status === "succeeded" || sync?.status === "unchanged";
-    const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
     description =
       synced && sync.finishedAt
         ? texts.synced(count, formatDate(lang, sync.finishedAt, { timeZone }))

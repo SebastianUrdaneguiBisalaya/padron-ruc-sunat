@@ -2,6 +2,7 @@ import { defineTexts } from "../texts.ts";
 
 export const shellTexts = defineTexts({
   en: {
+    syncs: "Registry",
     name: "RUC Lookup",
     description: "Look up Peruvian taxpayers and manage the service.",
     menu: "Menu",
@@ -16,6 +17,7 @@ export const shellTexts = defineTexts({
     signOut: "Sign out",
   },
   es: {
+    syncs: "Padrón",
     name: "Consulta de RUC",
     description: "Consulta contribuyentes del Perú y administra el servicio.",
     menu: "Menú",

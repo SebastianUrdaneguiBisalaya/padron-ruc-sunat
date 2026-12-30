@@ -121,6 +121,14 @@ print(page.total, page.items)
 The search ignores case, accents and punctuation. A word of three or more characters also
 matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
+### Schedule and history
+
+- `list_syncs(from_=start, to=end, limit=20, offset=0)` returns runs with their actors, newest first, and the total. The optional filters
+  (from_, to, limit, offset) include both start dates in Lima. Use `date` values.
+- `get_sync_schedule()` returns the expression, time zone and next run.
+- `update_sync_schedule(expression, timezone)` saves a five-field cron expression and IANA zone, with the `write` scope.
+- `start_sync_as(member)` attributes a run to a member ID with the owner key. Starts are never retried.
+
 ### Follow a sync
 
 ```python

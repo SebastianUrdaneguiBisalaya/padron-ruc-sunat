@@ -56,8 +56,15 @@ func percent(done, total int64) *float64 {
 	return &p
 }
 
-// State describes one sync.
+// Actor identifies the trigger without retaining key secrets.
+type Actor struct {
+	Source   string `json:"source"`
+	Identity string `json:"identity,omitempty"`
+	Name     string `json:"name,omitempty"`
+}
+
 type State struct {
+	Actor     Actor     `json:"actor"`
 	Status    Status    `json:"status"`
 	StartedAt time.Time `json:"started_at"`
 	// FinishedAt is nil while the sync is running.

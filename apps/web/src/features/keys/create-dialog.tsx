@@ -20,9 +20,11 @@ import { Plus, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
+import { Choice } from "@/components/choice";
+import { DatePicker } from "@/components/date-picker";
 import { useLang } from "@/providers/lang-provider";
+import { today } from "@/utils/day";
 
-import { Choice } from "./choice";
 import { useCreate } from "./queries";
 import { createSchema } from "./schemas";
 import type { NewKey } from "./schemas";
@@ -157,11 +159,18 @@ export function CreateDialog({ role, owners }: Access) {
             </Field>
             <Field>
               <FieldLabel htmlFor="key-expires">{t.expires}</FieldLabel>
-              <Input
-                id="key-expires"
-                type="date"
-                {...form.register("expires")}
-                aria-invalid={!!errors.expires}
+              <Controller
+                name="expires"
+                control={form.control}
+                render={({ field }) => (
+                  <DatePicker
+                    id="key-expires"
+                    value={field.value ?? ""}
+                    min={today()}
+                    invalid={!!errors.expires}
+                    onChange={field.onChange}
+                  />
+                )}
               />
               {errors.expires && <FieldError>{t.invalidExpiry}</FieldError>}
             </Field>

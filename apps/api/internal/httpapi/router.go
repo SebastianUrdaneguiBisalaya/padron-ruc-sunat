@@ -25,7 +25,10 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.Handle("GET /v1/ruc", a.count(keys.Read, "list", a.listTaxpayers))
 	mux.Handle("GET /v1/ruc/{ruc}", a.count(keys.Read, "lookup", a.lookup))
 	mux.Handle("POST /v1/ruc/batch", a.count(keys.Read, "lookup_many", a.lookupMany))
-	mux.Handle("POST /v1/syncs", a.count(keys.Write, "start_sync", a.startSync))
+	mux.Handle("GET /v1/syncs", a.require(keys.Read, a.history))
+	mux.Handle("GET /v1/syncs/schedule", a.require(keys.Read, a.schedule))
+	mux.Handle("PUT /v1/syncs/schedule", a.require(keys.Write, a.changeSchedule))
+	mux.Handle("POST /v1/syncs", a.withKey(keys.Write, "start_sync", a.startSync))
 	mux.Handle("GET /v1/syncs/latest", a.require(keys.Read, a.latestSync))
 	mux.Handle("GET /v1/syncs/latest/events", a.require(keys.Read, a.syncEvents))
 	mux.Handle("POST /v1/keys", a.require(keys.Admin, a.create))
@@ -45,7 +48,8 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 		}
 		methodNotAllowed(allow)(w, r)
 	})
-	mux.HandleFunc("/v1/syncs", methodNotAllowed("POST"))
+	mux.HandleFunc("/v1/syncs", methodNotAllowed("GET, HEAD, POST"))
+	mux.HandleFunc("/v1/syncs/schedule", methodNotAllowed("GET, HEAD, PUT"))
 	mux.HandleFunc("/v1/syncs/latest", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/syncs/latest/events", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/keys", methodNotAllowed("GET, HEAD, POST"))
@@ -74,6 +78,10 @@ func (a api) require(required keys.Scope, next http.HandlerFunc) http.HandlerFun
 // the name of the operation. Reading the state of a sync is not usage: the MCP server does it to check
 // a key, and dashboards do it all the time.
 func (a api) count(required keys.Scope, operation string, next http.HandlerFunc) http.HandlerFunc {
+	return a.withKey(required, operation, func(w http.ResponseWriter, r *http.Request, _ keys.Key) { next(w, r) })
+}
+
+func (a api) withKey(required keys.Scope, operation string, next func(http.ResponseWriter, *http.Request, keys.Key)) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		headers := r.Header.Values("Authorization")
@@ -110,7 +118,7 @@ func (a api) count(required keys.Scope, operation string, next http.HandlerFunc)
 			writeError(w, http.StatusForbidden, "forbidden", "Insufficient API key scope.")
 			return
 		}
-		next(w, r)
+		next(w, r, key)
 	}
 }
 

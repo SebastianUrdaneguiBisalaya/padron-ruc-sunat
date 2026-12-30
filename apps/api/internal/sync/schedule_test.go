@@ -31,7 +31,7 @@ func TestScheduleStartup(t *testing.T) {
 					t.Fatal(err)
 				}
 				var calls atomic.Int32
-				go Schedule(ctx, spec, zone, tt.complete, func(context.Context) error {
+				go runSchedule(ctx, spec, zone, tt.complete, func(context.Context) error {
 					calls.Add(1)
 					return errors.New("download failed")
 				})
@@ -70,7 +70,7 @@ func TestScheduleShutdown(t *testing.T) {
 				var calls atomic.Int32
 				go func() {
 					defer close(done)
-					Schedule(ctx, spec, time.UTC, tt.complete, func(ctx context.Context) error {
+					runSchedule(ctx, spec, time.UTC, tt.complete, func(ctx context.Context) error {
 						if calls.Add(1) > 1 {
 							return ErrRunning
 						}
@@ -114,8 +114,55 @@ func TestScheduleAlreadyCanceled(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	Schedule(ctx, spec, time.UTC, false, func(context.Context) error {
+	runSchedule(ctx, spec, time.UTC, false, func(context.Context) error {
 		t.Error("started after cancellation")
 		return nil
+	})
+}
+
+func runSchedule(ctx context.Context, spec cron.Schedule, zone *time.Location, complete bool, run func(context.Context) error) {
+	s := Scheduler{spec: spec, zone: zone}
+	s.Run(ctx, complete, func(ctx context.Context, _ Actor) error { return run(ctx) })
+}
+
+func TestReplaceLiveSchedule(t *testing.T) {
+	path := t.TempDir() + "/registry.db"
+	synctest.Test(t, func(t *testing.T) {
+		ctx, cancel := context.WithCancel(t.Context())
+		defer cancel()
+		job := newJob(t, nil, path)
+		h, err := job.OpenJournal(ctx, path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer h.Close()
+		spec, err := cron.ParseStandard("1 * * * *")
+		if err != nil {
+			t.Fatal(err)
+		}
+		s := Scheduler{Journal: h, spec: spec, expression: "1 * * * *", zone: time.UTC, changed: make(chan struct{}, 1)}
+		var calls atomic.Int32
+		go s.Run(ctx, true, func(_ context.Context, actor Actor) error {
+			if actor.Source != "schedule" {
+				t.Error(actor)
+			}
+			calls.Add(1)
+			return nil
+		})
+		synctest.Wait()
+		if _, err := s.Change(ctx, "2 * * * *", "UTC"); err != nil {
+			t.Fatal(err)
+		}
+		synctest.Wait()
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if calls.Load() != 0 {
+			t.Fatal("old schedule fired")
+		}
+		time.Sleep(time.Minute)
+		synctest.Wait()
+		if calls.Load() != 1 {
+			t.Fatal("new schedule did not fire")
+		}
 	})
 }

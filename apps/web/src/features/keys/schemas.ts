@@ -1,7 +1,8 @@
 import { z } from "zod";
 
+import { dayOf } from "@/utils/day";
+
 export const PAGE_SIZE = 20;
-export const timeZone = "America/Lima";
 export const states = ["all", "active", "expired", "revoked"] as const;
 export const ranges = ["today", "1", "3", "6", "12", "custom"] as const;
 export const measures = ["requests", "errors", "rucs", "averageLatencyMs"] as const;
@@ -69,7 +70,7 @@ export const customSchema = z
 export function usagePeriod(params: URLSearchParams, now = new Date()) {
   const range = z.enum(ranges).parse(params.get("range") ?? "1");
   if (range === "custom") return customSchema.parse(Object.fromEntries(params));
-  const to = new Intl.DateTimeFormat("sv-SE", { timeZone }).format(now);
+  const to = dayOf(now);
   if (range === "today") return { from: to, to, interval: "hour" as const };
   const first = new Date(to);
   const day = first.getUTCDate();
