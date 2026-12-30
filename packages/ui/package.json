@@ -17,9 +17,13 @@
     "@base-ui/react": "catalog:",
     "class-variance-authority": "catalog:",
     "cn": "catalog:",
+    "input-otp": "catalog:",
     "lucide-react": "catalog:",
+    "next-themes": "catalog:",
     "react": "catalog:",
     "react-dom": "catalog:",
+    "recharts": "catalog:",
+    "sonner": "catalog:",
     "tw-animate-css": "catalog:"
   },
   "devDependencies": {

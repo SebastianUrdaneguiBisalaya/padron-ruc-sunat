@@ -3,7 +3,7 @@
 The web platform of Peruvian RUC Lookup, built with Next.js and Tailwind CSS. It is under
 development: teams will use it to look up taxpayers and manage the service.
 
-From the root of the repository:
+From the root of the repository, write the configuration in `apps/web/.env` and start it:
 
 ```sh
 make install
@@ -12,12 +12,45 @@ make dev-web
 
 Open <http://localhost:3001>.
 
+```ini
+WEB_URL=http://localhost:3001
+WEB_AUTH_SECRET=      # openssl rand -hex 32
+WEB_ADMIN_EMAILS=you@example.com
+WEB_RESEND_API_KEY=   # and WEB_EMAIL_FROM, or the two variables of Google
+WEB_EMAIL_FROM=
+```
+
+## Sign-in
+
+There is no free registration: the addresses in `WEB_ADMIN_EMAILS` enter as administrators, and
+nobody else does yet. Enable one method or both. The platform does not start without one.
+
+| Method | Variables |
+| --- | --- |
+| A code sent by email, with [Resend](https://resend.com) | `WEB_RESEND_API_KEY`, `WEB_EMAIL_FROM` |
+| Google | `WEB_GOOGLE_CLIENT_ID`, `WEB_GOOGLE_CLIENT_SECRET` |
+
+- **Google**: create an OAuth client of type "Web application", with the redirect URI
+  `<WEB_URL>/api/auth/callback/google`.
+- **Email template**: the platform has its own, in English and Spanish. To use one published in
+  Resend, set its ID in `WEB_RESEND_TEMPLATE_ID`. It receives the variables `CODE`, `MINUTES` and
+  `LANGUAGE` (`en` or `es`).
+- **One method per address**: the first sign-in decides it, and the other one is rejected.
+- **HTTPS**: `WEB_URL` must use it, except on `localhost`. The proxy in front of the platform must
+  replace the `X-Forwarded-For` header with the address of the client, which limits the attempts.
+
+The accounts are in a SQLite file, `WEB_DATABASE_URL`. The code is in
+[`packages/auth`](../../packages/auth).
+
+## Structure
+
 | Path | Content |
 | --- | --- |
 | `src/app/[lang]` | Routes and layout. Pages only join the features. |
 | `src/proxy.ts` | Chooses the language and keeps it in the URL |
 | `src/features` | One folder per feature, with everything that only it uses |
 | `src/providers` | React providers that wrap the whole application |
+| `src/components` | Views made of several components that several features use |
 | `src/lib` | Clients and configuration of libraries that several features use |
 | `src/utils` | Small functions without state that several features use |
 
@@ -25,5 +58,5 @@ The URL holds the state of each view, such as the language (`?lang=es`), pages a
 [nuqs](https://nuqs.dev). The texts are in [`packages/i18n`](../../packages/i18n).
 
 A folder is created with its first file. A feature does not import from another one: what they
-share goes to `providers`, `lib` or `utils`. The components, colours and fonts come from
+share goes to `components`, `providers`, `lib` or `utils`. The components, colours and fonts come from
 [`packages/ui`](../../packages/ui).

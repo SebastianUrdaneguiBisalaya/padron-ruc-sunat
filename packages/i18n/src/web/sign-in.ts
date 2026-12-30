@@ -1,0 +1,63 @@
+import { defineTexts } from "../texts.ts";
+
+export const signInTexts = defineTexts({
+  en: {
+    title: "Sign in",
+    email: "Email",
+    emailExample: "ana@company.pe",
+    invalidEmail: "Write a valid email.",
+    sendCode: "Send code",
+    or: "or",
+    google: "Continue with Google",
+    invited: "Only the people invited by an administrator can enter.",
+    codeTitle: "Enter the code",
+    codeSent: (email: string) =>
+      `If ${email} has access, it will receive a 6-digit code in a few seconds.`,
+    code: "6-digit code",
+    incompleteCode: "Write the 6 digits.",
+    enter: "Enter",
+    changeEmail: "Change email",
+    resend: "Send another code",
+    resent:
+      "If the email has access, it will receive another code. The previous one no longer works.",
+    codeOnly: "This email signs in with a code, not with Google.",
+    errors: {
+      invalid_code: "The code is not correct.",
+      expired_code: "The code has expired. Ask for another one.",
+      too_many_attempts: "Too many attempts. Ask for another code.",
+      too_many_requests: "Too many requests. Wait a few minutes and try again.",
+      other_method: "This email signs in with Google, not with a code.",
+      no_access: "This account has no access. Ask an administrator to invite you.",
+      unknown: "Signing in failed. Try again.",
+    },
+  },
+  es: {
+    title: "Inicia sesión",
+    email: "Correo",
+    emailExample: "ana@empresa.pe",
+    invalidEmail: "Escribe un correo válido.",
+    sendCode: "Enviar código",
+    or: "o",
+    google: "Continuar con Google",
+    invited: "Solo entran las personas invitadas por un administrador.",
+    codeTitle: "Escribe el código",
+    codeSent: (email: string) =>
+      `Si ${email} tiene acceso, recibirá un código de 6 dígitos en unos segundos.`,
+    code: "Código de 6 dígitos",
+    incompleteCode: "Escribe los 6 dígitos.",
+    enter: "Entrar",
+    changeEmail: "Cambiar correo",
+    resend: "Enviar otro código",
+    resent: "Si el correo tiene acceso, recibirá otro código. El anterior ya no sirve.",
+    codeOnly: "Este correo entra con un código, no con Google.",
+    errors: {
+      invalid_code: "El código no es correcto.",
+      expired_code: "El código venció. Pide otro.",
+      too_many_attempts: "Demasiados intentos. Pide otro código.",
+      too_many_requests: "Demasiadas solicitudes. Espera unos minutos y vuelve a intentarlo.",
+      other_method: "Este correo entra con Google, no con un código.",
+      no_access: "Esta cuenta no tiene acceso. Pide a un administrador que te invite.",
+      unknown: "No se pudo iniciar sesión. Inténtalo otra vez.",
+    },
+  },
+});
