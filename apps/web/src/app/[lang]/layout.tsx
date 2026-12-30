@@ -1,11 +1,13 @@
 import { isLang } from "@peru-ruc-lookup/i18n";
 import { homeTexts } from "@peru-ruc-lookup/i18n/web/home";
+import { TooltipProvider } from "@peru-ruc-lookup/ui/components/tooltip";
 import type { Metadata } from "next";
 import { Geist_Mono, Instrument_Sans } from "next/font/google";
 import { notFound } from "next/navigation";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
 import { LangProvider } from "@/providers/lang-provider";
+import { QueryProvider } from "@/providers/query-provider";
 import { ThemeProvider } from "@/providers/theme-provider";
 
 import "@peru-ruc-lookup/ui/styles/globals.css";
@@ -45,7 +47,11 @@ export default async function RootLayout({ children, params }: LayoutProps<"/[la
       <body>
         <NuqsAdapter>
           <LangProvider lang={lang}>
-            <ThemeProvider>{children}</ThemeProvider>
+            <ThemeProvider>
+              <TooltipProvider>
+                <QueryProvider>{children}</QueryProvider>
+              </TooltipProvider>
+            </ThemeProvider>
           </LangProvider>
         </NuqsAdapter>
       </body>

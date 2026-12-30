@@ -11,14 +11,21 @@
     "test": "bun test"
   },
   "dependencies": {
+    "@hookform/resolvers": "catalog:",
+    "@peru-ruc-lookup/auth": "workspace:*",
     "@peru-ruc-lookup/i18n": "workspace:*",
     "@peru-ruc-lookup/ui": "workspace:*",
+    "@ridemountainpig/svgl-react": "catalog:",
+    "@tanstack/react-query": "catalog:",
     "lucide-react": "catalog:",
     "next": "catalog:",
     "next-themes": "catalog:",
     "nuqs": "catalog:",
     "react": "catalog:",
-    "react-dom": "catalog:"
+    "react-dom": "catalog:",
+    "react-hook-form": "catalog:",
+    "sonner": "catalog:",
+    "zod": "catalog:"
   },
   "devDependencies": {
     "@tailwindcss/turbopack": "catalog:",

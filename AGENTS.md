@@ -30,6 +30,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
 | `apps/web` | Web platform for the team of a deployment (Next.js, Tailwind CSS). Under development. |
 | `apps/www` | Landing page (Next.js, Tailwind CSS), in English and Spanish |
+| `packages/auth` | Sign-in of `apps/web`: accounts file, methods, emails, roles and access rules (Better Auth) |
 | `packages/i18n` | Languages, types and formats that both websites share, and the texts of `apps/web` |
 | `packages/ui` | shadcn/ui components, styles and themes that `apps/web` uses |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
@@ -161,12 +162,27 @@ Go:
 
 ## Web platform
 
-- `src/features` has one folder per feature, with everything that only it uses. Pages in `src/app` only join them. What several features share goes to `src/providers`, `src/lib` or `src/utils`; a feature never imports from another one.
+- `src/features` has one folder per feature, with everything that only it uses. Pages in `src/app` only join them. What several features share goes to `src/components`, `src/providers`, `src/lib` or `src/utils`; a feature never imports from another one.
 - The components, colours and fonts come from `packages/ui`, a shadcn/ui package with the preset `buFz2Se`. Use its colour names, such as `bg-background` and `text-muted-foreground`, and never fixed colours, so that the light and dark themes work.
 - The URL holds the state of a view: the language, the page of a table, its filters, order and search. Read and change it with `nuqs`, never with `useState`, so that a link or a reload shows the same view. Use `shallow: false` when the server has to answer the change. Never put secrets or personal data in the URL.
 - The language is `?lang=en` or `?lang=es`. `src/proxy.ts` adds it when it is missing and shows the page of `src/app/[lang]`. Server components get it from `params`, and client components from `useLang`.
 - Every text exists in English and Spanish, in `packages/i18n/src/web`, one file per feature, written with `defineTexts`. Numbers and dates use its helpers.
 - It runs on port 3001 in development, next to the landing page and the MCP server.
+
+- **Design.** The approved one is described in #65, and the issue of each page names its screens. It is minimalist and rectangular. States use the `status-*` colours of `packages/ui` (`success`, `progress`, `warning`, `problem`, `neutral`), each with `-soft` for the background and `-mark` for the square, always next to a text.
+- **Logos of other companies** come from `@ridemountainpig/svgl-react`. The rest of the icons come from `lucide-react`.
+- **Results.** `createQueryClient` shows a toast for every failed query or operation, so a view never handles API errors by itself. An operation that creates, changes or deletes something declares its success text in `meta.success`. Give each new type of error its text in `src/components/error-text.tsx`.
+- **Sessions.** Every page except the sign-in, and every internal route, calls `requireMember`, because a layout does not run on every navigation. A test checks it.
+- After any change to the interface, look at it in the browser, on a computer and on a phone, with both themes.
+
+### Sign-in
+
+- `packages/auth` hides Better Auth: `apps/web` only knows `createAuth` and the functions of `./client`. Only the routes in use are open.
+- Nobody creates an account by themselves. `WEB_ADMIN_EMAILS` enter as administrators, and the rest need an invitation.
+- Each address uses one method, the one of its first sign-in, and the other one is rejected. If the deployment disables that method, the address changes to the one that is left.
+- An answer never tells whether an address has access, before its owner proves that it is theirs. The email is sent in the background for the same reason.
+- Codes have 6 digits, last 10 minutes, work once and allow 3 attempts. Only their HMAC is stored. Each address can ask for 5 in 15 minutes from any IP address, because the header with the IP address can be false without a proxy.
+- Accounts live in the SQLite file of the platform (`WEB_DATABASE_URL`). The API knows nothing about them, and the tokens of Google are not stored.
 
 ## Landing page
 
