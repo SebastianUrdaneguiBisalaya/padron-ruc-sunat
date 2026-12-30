@@ -55,12 +55,13 @@ another terminal, `make dev-mcp` starts the MCP server on port 3000.
 | `make install` | Install the dependencies of every workspace |
 | `make dev-api` | Run the API |
 | `make dev-mcp` | Run the MCP server and reload it on changes |
+| `make dev-web` | Run the web platform and reload it on changes |
 | `make dev-www` | Run the landing page and reload it on changes |
 | `make format` | Format every language |
 | `make lint` | Check the format and lint every language |
 | `make typecheck` | Check the TypeScript and Python types |
 | `make test` | Run every test suite |
-| `make build` | Build the API binary, the TypeScript packages and the landing page |
+| `make build` | Build the API binary, the TypeScript packages and the websites |
 | `make check` | Run `lint`, `typecheck`, `test` and `build` |
 | `make bench` | [Benchmark](#benchmarks) a full sync |
 | `make clean` | Remove build output and tool caches |

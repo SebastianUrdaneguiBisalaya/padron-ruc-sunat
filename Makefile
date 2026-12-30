@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev-api dev-mcp dev-www format lint typecheck test check build clean up up-mcp down logs ps
+.PHONY: help install dev-api dev-mcp dev-web dev-www format lint typecheck test check build clean up up-mcp down logs ps
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-10s %s\n", $$1, $$2}'
@@ -18,6 +18,9 @@ dev-api: ## Run the API locally
 
 dev-mcp: ## Run the MCP server locally with reload
 	bun run --cwd apps/mcp dev
+
+dev-web: ## Run the web platform locally with reload
+	bun run --cwd apps/web dev
 
 dev-www: ## Run the landing page locally with reload
 	bun run --cwd apps/www dev
@@ -46,12 +49,12 @@ test: ## Run every test suite
 
 check: lint typecheck test build ## Run lint, type checks, tests and build
 
-build: ## Build the API binary, the TypeScript packages and the landing page
+build: ## Build the API binary, the TypeScript packages and the websites
 	CGO_ENABLED=0 go build -trimpath -o bin/api ./apps/api/cmd/api
 	bun run build
 
 clean: ## Remove build output and tool caches
-	rm -rf bin dist apps/mcp/dist apps/www/.next sdks/typescript/dist .pytest_cache .mypy_cache .ruff_cache
+	rm -rf bin dist apps/mcp/dist apps/web/.next apps/www/.next sdks/typescript/dist .pytest_cache .mypy_cache .ruff_cache
 
 up: ## Production: build and start the services enabled in .env
 	docker compose up --build --wait

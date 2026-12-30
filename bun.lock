@@ -24,6 +24,22 @@
         "@modelcontextprotocol/client": "catalog:",
       },
     },
+    "apps/web": {
+      "name": "@peru-ruc-lookup/web",
+      "version": "0.1.0",
+      "dependencies": {
+        "next": "catalog:",
+        "react": "catalog:",
+        "react-dom": "catalog:",
+      },
+      "devDependencies": {
+        "@tailwindcss/turbopack": "catalog:",
+        "@types/node": "catalog:",
+        "@types/react": "catalog:",
+        "@types/react-dom": "catalog:",
+        "tailwindcss": "catalog:",
+      },
+    },
     "apps/www": {
       "name": "@peru-ruc-lookup/www",
       "version": "0.1.0",
@@ -270,6 +286,8 @@
     "@oxlint/binding-win32-x64-msvc": ["@oxlint/binding-win32-x64-msvc@1.100.0", "", { "os": "win32", "cpu": "x64" }, "sha512-SZuxZpXZpK80I6aLa4YzV3U7CQwTpaw9yMLa0Gf7MDxD+qO3TMFbM2yZtAdiF/4SR00rYQbJN0jeg6JHf2jxCQ=="],
 
     "@peru-ruc-lookup/mcp": ["@peru-ruc-lookup/mcp@workspace:apps/mcp"],
+
+    "@peru-ruc-lookup/web": ["@peru-ruc-lookup/web@workspace:apps/web"],
 
     "@peru-ruc-lookup/www": ["@peru-ruc-lookup/www@workspace:apps/www"],
 
