@@ -85,6 +85,7 @@ Pitfalls:
 
 - **Storage.** `DATABASE_URL` is a local SQLite file, opened with `modernc.org/sqlite`, which needs no CGO. Turso Cloud was considered and postponed: #11 has the reasons.
 - **Full replacement.** Each sync loads the whole file next to the live data, in a new file. Only when the load has finished and passed its checks (plausible row count, no read errors) do lookups switch to it, and only then is the previous data deleted. A failed sync discards the new data and leaves the live data untouched. Disk space must allow for both copies.
+- **Search by name.** Each sync builds a full-text index (FTS5) in the new file. The ID of an entry is the RUC as a number, so matches come in RUC order. `storage.words` splits both the names and the searches, and joins initials: the registry has `S.A.C.` 20 times more often than `SAC`. Words of fewer than three characters do not match as prefixes, because reading those entries takes seconds. A registry without the index still answers lookups, and is loaded again at startup.
 - **Concurrency.** SQLite allows one writer at a time, so parallel inserts do not make a local load faster. Use a bounded pipeline: one reader, `SYNC_WORKERS` parsers, one writer with large transactions. Bounded channels keep memory flat. Never run two syncs at once.
 - **Schedule.** A cron expression in `SYNC_SCHEDULE`, evaluated in `SYNC_TIMEZONE`, running inside the API process.
 - **Authentication.** API keys, no user accounts. Clients send `Authorization: Bearer <key>`.

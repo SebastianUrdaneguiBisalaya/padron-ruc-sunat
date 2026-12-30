@@ -249,6 +249,10 @@ type ListOptions struct {
 	// After, if not empty, returns only greater RUCs. It is the fast way to read the
 	// whole registry.
 	After string
+	// Search, if not empty, returns only the taxpayers whose name has all its words, in
+	// any order. Case and accents do not matter. Three or more characters also match
+	// the start of a word.
+	Search string
 }
 
 // TaxpayerPage is part of the registry, in ascending RUC order.
@@ -257,11 +261,12 @@ type TaxpayerPage struct {
 	Items []Taxpayer
 	// Count is the number of items in this page.
 	Count int
-	// Total is the number of taxpayers in the registry.
+	// Total is the number of taxpayers in the registry, or of matches in all the pages
+	// of a search.
 	Total int
 }
 
-// ListTaxpayers returns a page of the registry. It returns ErrInvalidRUC if After is
+// ListTaxpayers returns a page of the registry, or of a search. It returns ErrInvalidRUC if After is
 // malformed, and an APIError with the code invalid_query for other invalid options.
 func (c *Client) ListTaxpayers(ctx context.Context, opts ListOptions) (TaxpayerPage, error) {
 	query := url.Values{}
@@ -276,6 +281,9 @@ func (c *Client) ListTaxpayers(ctx context.Context, opts ListOptions) (TaxpayerP
 			return TaxpayerPage{}, ErrInvalidRUC
 		}
 		query.Set("after", opts.After)
+	}
+	if opts.Search != "" {
+		query.Set("search", opts.Search)
 	}
 	path := "/v1/ruc"
 	if len(query) > 0 {

@@ -162,6 +162,7 @@ func TestListTaxpayers(t *testing.T) {
 		{"first page", "", `{"items":[` + row + `],"count":1,"total":9,"extra":1}`, ListOptions{}, 200},
 		{"offset", "limit=1&offset=8", `{"items":[` + row + `],"count":1,"total":9}`, ListOptions{Limit: 1, Offset: 8}, 200},
 		{"cursor", "after=00123456788", `{"items":[` + row + `],"count":1,"total":9}`, ListOptions{After: "00123456788"}, 200},
+		{"search", "search=PE%C3%91A+%26+HIJOS", `{"items":[` + row + `],"count":1,"total":9}`, ListOptions{Search: "PEÑA & HIJOS"}, 200},
 		{"rejected", "limit=-1", `{"code":"invalid_query","message":"Invalid."}`, ListOptions{Limit: -1}, 400},
 		{"wrong count", "", `{"items":[` + row + `],"count":2,"total":9}`, ListOptions{}, 0},
 		{"missing total", "", `{"items":[],"count":0}`, ListOptions{}, 0},

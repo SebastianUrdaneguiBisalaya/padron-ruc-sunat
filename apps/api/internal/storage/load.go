@@ -113,6 +113,9 @@ func build(ctx context.Context, path string, source func(func(padron.Taxpayer) e
 	if _, err := conn.ExecContext(ctx, "CREATE UNIQUE INDEX taxpayers_ruc ON taxpayers(ruc)"); err != nil {
 		return 0, err
 	}
+	if err := buildNames(ctx, conn); err != nil {
+		return 0, err
+	}
 	// Counting millions of rows is slow, so the file carries its own total.
 	_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", rows))
 	return rows, err
@@ -144,7 +147,7 @@ func (s *Store) publish(ctx context.Context, total int) error {
 		return fmt.Errorf("publish padrón: %w", err)
 	}
 	old := s.live
-	s.live, s.total = next, total
+	s.live, s.total, s.names = next, total, true
 	s.mu.Unlock()
 	if old != nil {
 		err = old.Close()

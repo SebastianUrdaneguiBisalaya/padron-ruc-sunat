@@ -30,7 +30,8 @@ type Store struct {
 	writer sync.Mutex
 	mu     sync.RWMutex
 	live   *sql.DB
-	total  int // taxpayers in live
+	total  int  // taxpayers in live
+	names  bool // whether live has the index of names
 	closed bool
 }
 
@@ -63,6 +64,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	}
 	if err == nil {
 		s.total, err = count(ctx, s.live)
+	}
+	if err == nil {
+		s.names, err = hasNames(ctx, s.live)
 	}
 	if err != nil {
 		s.Close()
@@ -157,11 +161,12 @@ func (s *Store) Close() error {
 	return err
 }
 
-// HasData reports whether there is a complete padrón to look up.
-func (s *Store) HasData() bool {
+// Complete reports whether there is a registry with everything that this version
+// needs. One loaded by version 0.1.0 still answers lookups, but has to be loaded again.
+func (s *Store) Complete() bool {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	return s.live != nil
+	return s.live != nil && s.names
 }
 
 // Lookup returns ErrNoData before the first load and ErrNotFound for a missing RUC.
@@ -197,8 +202,7 @@ func (s *Store) LookupMany(ctx context.Context, rucs []string) (map[string]padro
 	for i, ruc := range rucs {
 		args[i] = ruc
 	}
-	marks := strings.Repeat(",?", len(rucs))[1:]
-	rows, err := s.live.QueryContext(ctx, "SELECT "+columns+" FROM taxpayers WHERE ruc IN ("+marks+")", args...)
+	rows, err := s.live.QueryContext(ctx, manyQuery(len(rucs)), args...)
 	if err != nil {
 		return nil, fmt.Errorf("lookup taxpayers: %w", err)
 	}
@@ -214,6 +218,11 @@ func (s *Store) LookupMany(ctx context.Context, rucs []string) (map[string]padro
 		return nil, fmt.Errorf("lookup taxpayers: %w", err)
 	}
 	return found, nil
+}
+
+// manyQuery selects the taxpayers with n RUCs.
+func manyQuery(n int) string {
+	return "SELECT " + columns + " FROM taxpayers WHERE ruc IN (" + strings.Repeat(",?", n)[1:] + ")"
 }
 
 // ready reports why there is no registry to read. The caller holds mu.

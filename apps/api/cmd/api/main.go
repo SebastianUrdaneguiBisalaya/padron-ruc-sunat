@@ -107,7 +107,7 @@ func serveOn(ctx context.Context, cfg config.Config, listener net.Listener, down
 	syncDone := make(chan struct{})
 	go func() {
 		defer close(syncDone)
-		sync.Schedule(syncCtx, cfg.SyncSchedule, cfg.SyncTimezone, store.HasData(), job.Run)
+		sync.Schedule(syncCtx, cfg.SyncSchedule, cfg.SyncTimezone, store.Complete(), job.Run)
 	}()
 	defer func() {
 		cancelSync()

@@ -331,6 +331,40 @@ func TestRunLoadsUnchangedFileWithoutData(t *testing.T) {
 	checkName(t, store, "ONLY")
 }
 
+func TestRunLoadsUnchangedFileWithoutIndex(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "padron.db")
+	store := openStore(t, path)
+	job := newJob(t, store, path)
+	job.downloader = publish(padronZip(t, "ONLY", 3), v1)
+	if err := job.Run(t.Context()); err != nil {
+		t.Fatal(err)
+	}
+	if err := store.Close(); err != nil {
+		t.Fatal(err)
+	}
+	// Version 0.1.0 did not index the names.
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	_, err = db.ExecContext(t.Context(), "DROP TABLE names")
+	if err := errors.Join(err, db.Close()); err != nil {
+		t.Fatal(err)
+	}
+
+	store = openStore(t, path)
+	job = newJob(t, store, path)
+	job.downloader = publish(padronZip(t, "ONLY", 3), v1)
+	for _, want := range []Status{StatusSucceeded, StatusUnchanged} {
+		if err := job.Run(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		if state, _ := job.Last(); state.Status != want {
+			t.Errorf("status = %s, want %s", state.Status, want)
+		}
+	}
+}
+
 func TestNewAfterInterruptedSync(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "padron.db")
 	store := openStore(t, path)

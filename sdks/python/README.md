@@ -61,7 +61,7 @@ Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
 | `lookup_many(rucs)` | `read` | One result for each of up to 100 RUCs, in the same order |
-| `list_taxpayers(limit, offset, after)` | `read` | A page of the registry, with its `items`, `count` and `total`. Pass the arguments by name. |
+| `list_taxpayers(limit, offset, after, search)` | `read` | A page of the registry, or of a search by name, with its `items`, `count` and `total`. Pass the arguments by name. |
 | `latest_sync()` | `read` | The state of the running or most recent sync |
 | `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
 | `start_sync()` | `write` | The state of the sync that was started in the background |
@@ -94,7 +94,7 @@ for result in client.lookup_many(["20131312955", "99999999999", "123"]):
         print(result.ruc, result.status)  # "not_found" or "invalid"
 ```
 
-### List the registry
+### List and search the registry
 
 `list_taxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
 Use `offset` to jump to a page. To read the whole registry, pass in `after` the last RUC of the
@@ -107,6 +107,16 @@ while page.items:
         print(taxpayer.ruc, taxpayer.name)
     page = client.list_taxpayers(limit=100, after=page.items[-1].ruc)
 ```
+
+To find taxpayers by name, pass in `search` up to 10 words, in any order:
+
+```python
+page = client.list_taxpayers(search="garcia lopez", limit=20)
+print(page.total, page.items)
+```
+
+The search ignores case, accents and punctuation. A word of three or more characters also
+matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
 ### Follow a sync
 

@@ -30,7 +30,8 @@ var (
 // Store is where the padrón is loaded. Load must keep the previous data unless
 // source succeeds.
 type Store interface {
-	HasData() bool
+	// Complete reports whether the store needs nothing until SUNAT publishes a new file.
+	Complete() bool
 	Load(ctx context.Context, source func(yield func(padron.Taxpayer) error) error) error
 }
 
@@ -229,8 +230,8 @@ func (j *Job) reportLoad(l padron.Progress) {
 
 func (j *Job) sync(ctx context.Context, known download.Version) (download.Version, padron.Report, error) {
 	var report padron.Report
-	if !j.store.HasData() {
-		// The database is gone, so an unchanged file must be loaded again.
+	if !j.store.Complete() {
+		// The database is gone or lacks an index, so an unchanged file must be loaded again.
 		known = download.Version{}
 	}
 	version, err := j.downloader.Download(ctx, j.zipPath, known, j.reportDownload)

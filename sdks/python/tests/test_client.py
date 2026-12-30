@@ -278,6 +278,7 @@ def test_list_taxpayers() -> None:
         assert (page.count, page.total, page.items[0].ruc) == (1, 9, "00123456789")
         client.list_taxpayers(limit=10, offset=0)
         client.list_taxpayers(after="00123456789")
+        client.list_taxpayers(search="PEÑA & HIJOS")
         with pytest.raises(APIError) as exc:
             client.list_taxpayers(limit=0)
         assert (exc.value.status, exc.value.code) == (400, "invalid_query")
@@ -286,15 +287,22 @@ def test_list_taxpayers() -> None:
         assert exc.value.status == 200
         with pytest.raises(InvalidRUCError):
             client.list_taxpayers(after="")
-    assert queries == ["", "limit=10&offset=0", "after=00123456789", "limit=0", "limit=2"]
+    assert queries == [
+        "",
+        "limit=10&offset=0",
+        "after=00123456789",
+        "search=PE%C3%91A+%26+HIJOS",
+        "limit=0",
+        "limit=2",
+    ]
 
     async def run() -> None:
         async with (
             httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http,
             AsyncClient("reader", http_client=http) as client,
         ):
-            assert await client.list_taxpayers(limit=10, offset=5) == page
-            assert queries[-1] == "limit=10&offset=5"
+            assert await client.list_taxpayers(offset=5, search="demo") == page
+            assert queries[-1] == "offset=5&search=demo"
             with pytest.raises(InvalidRUCError):
                 await client.list_taxpayers(after="1")
 

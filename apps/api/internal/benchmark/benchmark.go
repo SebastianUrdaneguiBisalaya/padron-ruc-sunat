@@ -74,7 +74,7 @@ func Run(ctx context.Context, cache, hardware string) (err error) {
 	fmt.Fprintf(&table, "Date: %s\nHardware: %s, %s\n", start.Format(time.RFC3339), hardware, runtime.Version())
 	fmt.Fprintf(&table, "Sample: header and first %d data lines, zipped again outside the timer.\n", rows)
 	fmt.Fprintln(&table, "Seconds. Total sums the stages. Download and verification are timed once per archive.")
-	fmt.Fprintln(&table, "A dash means no transfer. Index includes the final commit and publication.")
+	fmt.Fprintln(&table, "A dash means no transfer. Index covers RUCs and names, the final commit and publication.")
 	fmt.Fprintln(&table, "Download time depends mainly on SUNAT and the network.")
 	fmt.Fprintln(&table)
 	fmt.Fprintln(&table, "Input       Rows Rejected   ZIP bytes Workers Download Verify    Load   Index   Total    DB bytes")

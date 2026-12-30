@@ -13,9 +13,9 @@ import (
 
 func TestScheduleStartup(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		hasData bool
-		initial int32
+		name     string
+		complete bool
+		initial  int32
 	}{
 		{"empty", false, 1},
 		{"populated", true, 0},
@@ -31,7 +31,7 @@ func TestScheduleStartup(t *testing.T) {
 					t.Fatal(err)
 				}
 				var calls atomic.Int32
-				go Schedule(ctx, spec, zone, tt.hasData, func(context.Context) error {
+				go Schedule(ctx, spec, zone, tt.complete, func(context.Context) error {
 					calls.Add(1)
 					return errors.New("download failed")
 				})
@@ -51,8 +51,8 @@ func TestScheduleStartup(t *testing.T) {
 
 func TestScheduleShutdown(t *testing.T) {
 	for _, tt := range []struct {
-		name    string
-		hasData bool
+		name     string
+		complete bool
 	}{
 		{"initial", false},
 		{"scheduled", true},
@@ -70,7 +70,7 @@ func TestScheduleShutdown(t *testing.T) {
 				var calls atomic.Int32
 				go func() {
 					defer close(done)
-					Schedule(ctx, spec, time.UTC, tt.hasData, func(ctx context.Context) error {
+					Schedule(ctx, spec, time.UTC, tt.complete, func(ctx context.Context) error {
 						if calls.Add(1) > 1 {
 							return ErrRunning
 						}
@@ -80,7 +80,7 @@ func TestScheduleShutdown(t *testing.T) {
 					})
 				}()
 				synctest.Wait()
-				if tt.hasData {
+				if tt.complete {
 					time.Sleep(time.Minute)
 					synctest.Wait()
 				}

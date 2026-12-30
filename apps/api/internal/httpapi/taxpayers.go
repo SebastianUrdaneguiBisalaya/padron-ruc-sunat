@@ -6,6 +6,7 @@ import (
 	"net/http"
 	"net/url"
 	"strconv"
+	"unicode/utf8"
 
 	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
 	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/storage"
@@ -14,6 +15,7 @@ import (
 const (
 	defaultLimit = 50
 	maxLimit     = 100
+	maxSearch    = 100 // characters
 	rucRule      = "len=11,number"
 )
 
@@ -133,7 +135,16 @@ func (a api) listTaxpayers(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
-	page, err := a.registry.List(r.Context(), limit, offset, query.Get("after"))
+	search := query.Get("search")
+	if query.Has("search") && (len(query["search"]) != 1 || search == "" || utf8.RuneCountInString(search) > maxSearch) {
+		invalidSearch(w)
+		return
+	}
+	page, err := a.registry.List(r.Context(), storage.Query{Limit: limit, Offset: offset, After: query.Get("after"), Search: search})
+	if errors.Is(err, storage.ErrInvalidSearch) {
+		invalidSearch(w)
+		return
+	}
 	if err != nil {
 		registryError(w, r, err)
 		return
@@ -147,6 +158,10 @@ func (a api) listTaxpayers(w http.ResponseWriter, r *http.Request) {
 		Count int            `json:"count"`
 		Total int            `json:"total"`
 	}{items, len(items), page.Total})
+}
+
+func invalidSearch(w http.ResponseWriter) {
+	writeError(w, http.StatusBadRequest, "invalid_query", "Expected a search of 1 to 10 words and up to 100 characters.")
 }
 
 // queryInt reads an optional parameter, which must be a number and appear once.
@@ -163,6 +178,9 @@ func registryError(w http.ResponseWriter, r *http.Request, err error) {
 	case errors.Is(err, storage.ErrNoData):
 		w.Header().Set("Retry-After", "120")
 		writeError(w, http.StatusServiceUnavailable, "no_data", "The registry has not been loaded yet.")
+	case errors.Is(err, storage.ErrNoIndex):
+		w.Header().Set("Retry-After", "120")
+		writeError(w, http.StatusServiceUnavailable, "search_unavailable", "The next sync will allow searching by name.")
 	case errors.Is(err, storage.ErrNotFound):
 		writeError(w, http.StatusNotFound, "ruc_not_found", "RUC not found.")
 	default:

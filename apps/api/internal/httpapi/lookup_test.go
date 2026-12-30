@@ -125,7 +125,7 @@ func TestAPIErrors(t *testing.T) {
 	}
 	check("GET", "/v1/ruc", "", "", 401, "unauthorized")
 	check("GET", "/v1/ruc", read, "", 503, "no_data")
-	for _, query := range []string{"limit=0", "limit=101", "limit=x", "limit=", "limit=1&limit=2", "offset=-1", "offset=1.5", "offset=99999999999999999999", "offset=0&after=00123456789", "limit=%zz"} {
+	for _, query := range []string{"limit=0", "limit=101", "limit=x", "limit=", "limit=1&limit=2", "offset=-1", "offset=1.5", "offset=99999999999999999999", "offset=0&after=00123456789", "limit=%zz", "search=", "search=%20", "search=a&search=b", "search=a%zz", "search=" + strings.Repeat("a", 101), "search=" + strings.Repeat("ab+", 11)} {
 		check("GET", "/v1/ruc?"+query, read, "", 400, "invalid_query")
 	}
 	for _, query := range []string{"after=", "after=123", "after=0012345678x", "after=00123456789&after=00123456789"} {
@@ -189,6 +189,9 @@ func TestListTaxpayers(t *testing.T) {
 		{"?limit=100&offset=100", 100, 20},
 		{"?offset=120", 0, 0},
 		{"?limit=2&after=00000000099", 100, 2},
+		{"?limit=2&search=EX%C3%81MPLE", 0, 2},
+		{"?limit=100&offset=100&search=exam", 100, 20},
+		{"?limit=2&after=00000000099&search=exam", 100, 2},
 	} {
 		w := request(router, "GET", "/v1/ruc"+tt.query, ownerKey, "")
 		var got struct {

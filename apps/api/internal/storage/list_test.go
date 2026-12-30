@@ -29,7 +29,7 @@ func rucs(page Page) string {
 func TestList(t *testing.T) {
 	ctx := t.Context()
 	s := openStore(t, filepath.Join(t.TempDir(), "live.db"))
-	if _, err := s.List(ctx, 1, 0, ""); !errors.Is(err, ErrNoData) {
+	if _, err := s.List(ctx, Query{Limit: 1}); !errors.Is(err, ErrNoData) {
 		t.Fatal(err)
 	}
 	// The source is not sorted.
@@ -50,7 +50,7 @@ func TestList(t *testing.T) {
 		{2, 0, "00000000000", "12"},
 		{2, 0, "00000000005", ""},
 	} {
-		page, err := s.List(ctx, tt.limit, tt.offset, tt.after)
+		page, err := s.List(ctx, Query{Limit: tt.limit, Offset: tt.offset, After: tt.after})
 		if err != nil || page.Items == nil || rucs(page) != tt.want || page.Total != 5 {
 			t.Errorf("%+v: %+v, %v", tt, page, err)
 		}
@@ -65,7 +65,7 @@ func TestTotalAfterRestart(t *testing.T) {
 		if err := s.Load(ctx, numbered("Example", []string{"00000000001", "00000000002", "00000000003"}[:total]...)); err != nil {
 			t.Fatal(err)
 		}
-		if page, err := s.List(ctx, 1, 0, ""); err != nil || page.Total != total {
+		if page, err := s.List(ctx, Query{Limit: 1}); err != nil || page.Total != total {
 			t.Fatalf("total = %d, %v, want %d", page.Total, err, total)
 		}
 	}
@@ -84,7 +84,7 @@ func TestTotalAfterRestart(t *testing.T) {
 			}
 		}
 		s = openStore(t, path)
-		if page, err := s.List(ctx, 1, 0, ""); err != nil || page.Total != 2 {
+		if page, err := s.List(ctx, Query{Limit: 1}); err != nil || page.Total != 2 {
 			t.Fatalf("saved %t: total = %d, %v", saved, page.Total, err)
 		}
 	}
@@ -96,7 +96,7 @@ func TestListDuringReplacement(t *testing.T) {
 	if err := s.Load(ctx, numbered("Old", "00000000001", "00000000002")); err != nil {
 		t.Fatal(err)
 	}
-	conn, total, err := s.snapshot(ctx)
+	conn, total, err := s.snapshot(ctx, false)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -110,7 +110,7 @@ func TestListDuringReplacement(t *testing.T) {
 	if err := conn.QueryRowContext(ctx, "SELECT group_concat(DISTINCT name), count(*) FROM taxpayers").Scan(&names, &count); err != nil || names != "Old" || count != 2 || total != 2 {
 		t.Errorf("snapshot = %s, %d rows, total %d, %v", names, count, total, err)
 	}
-	page, err := s.List(ctx, 9, 0, "")
+	page, err := s.List(ctx, Query{Limit: 9})
 	if err != nil || len(page.Items) != 3 || page.Total != 3 || page.Items[0].Name != "New" {
 		t.Errorf("after the load: %+v, %v", page, err)
 	}
