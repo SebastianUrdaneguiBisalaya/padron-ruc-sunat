@@ -3,7 +3,7 @@
 import { useTheme } from "next-themes";
 import { useEffect, useRef } from "react";
 
-import { inkAt } from "./pixels";
+import { inkAt } from "@/utils/pixels";
 
 const FRAME = 140;
 const PHONE = 700;
@@ -29,7 +29,7 @@ function paint(canvas: HTMLCanvasElement, time: number) {
   context.globalAlpha = 1;
 }
 
-/** Squares that move around the form. They stay still for people who ask for less motion. */
+/** Squares that move around the block in the centre. They stay still for people who ask for less motion. */
 export function PixelBackground() {
   const { resolvedTheme } = useTheme();
   // Another theme has another colour, so the canvas starts again.

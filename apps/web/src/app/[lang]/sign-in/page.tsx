@@ -3,8 +3,8 @@ import { signInTexts } from "@peru-ruc-lookup/i18n/web/sign-in";
 import type { Metadata } from "next";
 import { notFound, redirect } from "next/navigation";
 
+import { PixelPage } from "@/components/pixel-page";
 import { LangSwitch } from "@/features/language/lang-switch";
-import { PixelBackground } from "@/features/sign-in/pixel-background";
 import { SignIn } from "@/features/sign-in/sign-in";
 import { ThemeSwitch } from "@/features/theme/theme-switch";
 import { currentMember, getAuth } from "@/lib/auth";
@@ -22,15 +22,15 @@ export default async function Page({ params }: Props) {
   if (await currentMember()) redirect(`/?lang=${lang}`);
   const { methods } = await getAuth();
   return (
-    <div className="isolate grid min-h-dvh place-items-center px-4 py-18">
-      <PixelBackground />
-      <header className="absolute top-4 right-4 flex gap-1 bg-background">
-        <LangSwitch />
-        <ThemeSwitch />
-      </header>
-      <main className="w-full max-w-76">
-        <SignIn methods={methods} />
-      </main>
-    </div>
+    <PixelPage
+      controls={
+        <>
+          <LangSwitch />
+          <ThemeSwitch />
+        </>
+      }
+    >
+      <SignIn methods={methods} />
+    </PixelPage>
   );
 }
