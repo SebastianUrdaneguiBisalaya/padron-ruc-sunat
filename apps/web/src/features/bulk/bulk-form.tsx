@@ -12,7 +12,7 @@ import { useForm, useWatch } from "react-hook-form";
 import { useLang } from "@/providers/lang-provider";
 
 import { guessColumn } from "./csv";
-import { FileField } from "./file-field";
+import { FileField, HEIGHT } from "./file-field";
 import { entriesOf, formSchema } from "./schemas";
 import type { FormValues } from "./schemas";
 
@@ -46,8 +46,8 @@ export function BulkForm({ onLookUp }: { onLookUp: (entries: string[]) => void }
             spellCheck={false}
             aria-invalid={invalid}
             aria-describedby={invalid ? "rucs-error" : undefined}
-            // It keeps its height with a long list. Phones zoom into a field with smaller letters.
-            className="field-sizing-fixed h-60 resize-none p-4 text-base tabular-nums md:h-96 md:text-sm"
+            // A long list scrolls inside. Phones zoom into a field with smaller letters.
+            className={`field-sizing-fixed resize-none overflow-y-auto p-4 text-base tabular-nums md:text-sm ${HEIGHT}`}
             {...form.register("text")}
           />
         </Field>

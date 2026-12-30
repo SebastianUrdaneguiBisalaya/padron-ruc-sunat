@@ -11,7 +11,7 @@ import {
   EmptyMedia,
   EmptyTitle,
 } from "@peru-ruc-lookup/ui/components/empty";
-import { Field, FieldError, FieldLabel, FieldTitle } from "@peru-ruc-lookup/ui/components/field";
+import { Field, FieldError, FieldLabel } from "@peru-ruc-lookup/ui/components/field";
 import {
   Select,
   SelectContent,
@@ -35,6 +35,9 @@ import { MAX_FILE_BYTES } from "./schemas";
 type Problem = keyof (typeof bulkTexts)["en"]["fileProblems"];
 
 const TOAST = "bulk-file";
+
+/** The two ways to give the list have the same height, whatever they contain. */
+export const HEIGHT = "h-60 md:h-96";
 
 function problemOf([rejection]: FileRejection[]): Problem {
   const code = rejection?.errors[0]?.code;
@@ -101,14 +104,14 @@ export function FileField({ table, column, onTable, onColumn }: FileFieldProps) 
   );
   return (
     <Field data-invalid={problem !== null}>
-      <FieldTitle>{texts.upload}</FieldTitle>
+      <FieldLabel htmlFor="file">{texts.upload}</FieldLabel>
       <Empty
         {...getRootProps()}
-        className={`h-60 flex-none border transition-colors md:h-96 ${
+        className={`flex-none overflow-y-auto border transition-colors ${HEIGHT} ${
           isDragActive ? "border-foreground bg-muted" : "border-input"
         } ${table ? "border-solid" : "cursor-pointer hover:bg-muted/50"}`}
       >
-        <input {...getInputProps({ "aria-label": texts.upload })} />
+        <input {...getInputProps({ id: "file" })} />
         <EmptyHeader className="max-w-full">
           <EmptyMedia variant="icon">
             {table ? <FileSpreadsheet aria-hidden /> : <Upload aria-hidden />}

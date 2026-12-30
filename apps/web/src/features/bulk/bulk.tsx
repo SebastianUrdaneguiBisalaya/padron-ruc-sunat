@@ -1,9 +1,7 @@
 "use client";
 
 import { bulkTexts } from "@peru-ruc-lookup/i18n/web/bulk";
-import { taxpayerTexts } from "@peru-ruc-lookup/i18n/web/taxpayers";
 import { Button } from "@peru-ruc-lookup/ui/components/button";
-import { Download } from "lucide-react";
 import { parseAsInteger, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { useCallback } from "react";
 
@@ -12,7 +10,7 @@ import { useLang } from "@/providers/lang-provider";
 
 import { BulkForm } from "./bulk-form";
 import { BulkResults } from "./bulk-results";
-import { download, toCsv } from "./export";
+import { ExportButton } from "./export-button";
 import { outcomes } from "./schemas";
 import { useBulkLookup } from "./use-bulk-lookup";
 
@@ -23,8 +21,7 @@ const parsers = {
 
 /** Looks up a list of RUCs. The URL has the filter and the page, and never the list. */
 export function Bulk() {
-  const lang = useLang();
-  const texts = bulkTexts[lang];
+  const texts = bulkTexts[useLang()];
   const { rows, running, start, resume, clear } = useBulkLookup();
   const [{ result, page }, setView] = useQueryStates(parsers, { history: "push" });
   const setPage = useCallback((next: number) => void setView({ page: next }), [setView]);
@@ -52,15 +49,7 @@ export function Bulk() {
             <Button variant="outline" disabled={running} onClick={clear}>
               {texts.another}
             </Button>
-            <Button
-              disabled={running}
-              onClick={() =>
-                download(texts.fileName, toCsv(rows, taxpayerTexts[lang].fields, texts))
-              }
-            >
-              <Download aria-hidden />
-              {texts.export}
-            </Button>
+            <ExportButton rows={rows} disabled={running} />
           </div>
         }
       />

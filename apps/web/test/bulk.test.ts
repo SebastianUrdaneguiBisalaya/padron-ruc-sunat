@@ -159,7 +159,7 @@ test("what was pasted and the file go together, up to the limit", () => {
   expect(formSchema.safeParse({ text, table, column: 0 }).success).toBe(false);
 });
 
-test("the export keeps zeros and accents, and runs no formula", () => {
+test("the export keeps zeros and accents, and runs no formula", async () => {
   const empty = Object.fromEntries(Object.keys(taxpayerTexts.es.fields).map((key) => [key, null]));
   const taxpayer = {
     ...empty,
@@ -173,10 +173,23 @@ test("the export keeps zeros and accents, and runs no formula", () => {
     { ruc: RUC, status: "found", taxpayer },
     { ruc: "@SUM(A1)", status: "invalid", taxpayer: null },
   ];
-  const csv = toCsv(rows, taxpayerTexts.es.fields, bulkTexts.es);
+  const csv = await toCsv(rows, taxpayerTexts.es.fields, bulkTexts.es, () => {});
   expect(csv.startsWith('\uFEFF"RUC","Resultado","Nombre","Estado"')).toBe(true);
   const [, found, invalid] = csv.split("\r\n");
   expect(found).toStartWith(`"${RUC}","Encontrado","'=CMD(""AÑO"")","ACTIVO","","010101"`);
   expect(found).toContain(`"'-5"`);
   expect(invalid).toStartWith(`"'@SUM(A1)","Inválido",""`);
+});
+
+test("a long export has every row once and tells its progress", async () => {
+  const rows = list(1200).map((ruc): Row => ({ ruc, status: "not_found", taxpayer: null }));
+  const steps: number[] = [];
+  const csv = await toCsv(rows, taxpayerTexts.en.fields, bulkTexts.en, (done) => steps.push(done));
+  const rucs = csv
+    .trimEnd()
+    .split("\r\n")
+    .slice(1)
+    .map((line) => line.slice(1, 12));
+  expect(rucs).toEqual(list(1200));
+  expect(steps).toEqual([500 / 1200, 1000 / 1200, 1]);
 });
