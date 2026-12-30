@@ -4,7 +4,9 @@ import { can } from "@peru-ruc-lookup/auth/roles";
 import type { Permission } from "@peru-ruc-lookup/auth/roles";
 import { z } from "zod";
 
+import { apiFailure } from "./api";
 import { getAuth } from "./auth";
+import { createRateLimit } from "./rate-limit";
 
 import "server-only";
 
@@ -20,6 +22,11 @@ interface Call<Params> {
 
 const pageSchema = z.object({ page: z.coerce.number().int().min(1).max(1_000_000).catch(1) });
 
+// Next.js may load this file once for each route, and a member has one limit for all of them.
+const store: { limit?: ReturnType<typeof createRateLimit> } = ((
+  globalThis as { platformRoutes?: object }
+).platformRoutes ??= {});
+
 const failure = (status: number, code: string) => answer({ code }, status);
 
 function answer(body: unknown, status = 200) {
@@ -30,8 +37,8 @@ function answer(body: unknown, status = 200) {
 }
 
 /**
- * An internal route. It checks the session, the permission and where the request comes from, and
- * turns the result and the errors into an answer.
+ * An internal route. It checks the session, the permission, the limit of the member and where the
+ * request comes from, and turns the result and the errors into an answer.
  */
 export function route<Params = unknown>(
   permission: Permission,
@@ -46,9 +53,17 @@ export function route<Params = unknown>(
     const member = await auth.member(request.headers);
     if (!member) return failure(401, "unauthorized");
     if (!can(member.role, permission)) return failure(403, "forbidden");
+    const wait = (store.limit ??= createRateLimit(60, 2))(member.id);
+    if (wait > 0) {
+      const response = failure(429, "rate_limited");
+      response.headers.set("Retry-After", String(wait));
+      return response;
+    }
     try {
       return answer(await handle({ member, request, params: await params }));
     } catch (error) {
+      // The person has already moved on, for example to another search.
+      if (request.signal.aborted) return failure(499, "unknown");
       if (isTeamError(error)) {
         if (error.cause) console.error(error.message, error.cause);
         return failure(error.status, error.code);
@@ -56,6 +71,8 @@ export function route<Params = unknown>(
       if (error instanceof z.ZodError || error instanceof SyntaxError) {
         return failure(400, "invalid_request");
       }
+      const known = apiFailure(error);
+      if (known) return failure(known.status, known.code);
       console.error("An internal route failed:", error);
       return failure(500, "unknown");
     }

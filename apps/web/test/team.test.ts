@@ -1,16 +1,6 @@
-import type { Auth } from "@peru-ruc-lookup/auth";
-import type { Role } from "@peru-ruc-lookup/auth/roles";
-import { afterAll, beforeAll, beforeEach, expect, mock, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
-import { tmpdir } from "node:os";
-import path from "node:path";
+import { afterAll, beforeEach, expect, test } from "bun:test";
 
-// Next.js provides it only while it builds.
-mock.module("server-only", () => ({}));
-
-const ORIGIN = "http://localhost:3001";
-const KEY = "an-owner-key-of-at-least-32-characters";
-const folder = mkdtempSync(path.join(tmpdir(), "team-"));
+import { startPlatform } from "./platform.ts";
 
 interface Key {
   id: string;
@@ -22,85 +12,22 @@ let keys: Key[] = [];
 let offline = false;
 
 /** The API, with only the operations of the keys. */
-const api = Bun.serve({
-  port: 0,
-  fetch(request) {
-    if (offline) return new Response(null, { status: 400 });
-    if (request.headers.get("authorization") !== `Bearer ${KEY}`) {
-      return new Response(null, { status: 401 });
-    }
-    const id = new URL(request.url).pathname.split("/")[3];
-    if (request.method === "DELETE") {
-      keys = keys.filter((key) => key.id !== id);
-      return new Response(null, { status: 204 });
-    }
-    return Response.json(
-      keys.map((key) =>
-        Object.assign({ name: "key", requests_per_minute: null, expires_at: null }, key, {
-          created_at: null,
-          last_used_at: null,
-          revoked_at: null,
-        }),
-      ),
-    );
-  },
-});
-
-let code = "";
-const realFetch = globalThis.fetch;
-const network = spyOn(globalThis, "fetch").mockImplementation(
-  Object.assign(
-    async (input: string | URL | Request, init?: RequestInit) => {
-      if (!String(input).startsWith("https://api.resend.com/")) return realFetch(input, init);
-      code = /\b\d{6}\b/.exec(String(init?.body))?.[0] ?? code;
-      return Response.json({ id: "1" });
-    },
-    { preconnect: () => {} },
-  ),
-);
-const log = spyOn(console, "error").mockImplementation(() => {});
-
-let auth: Auth;
-const cookies = {} as Record<Role, string>;
-const ids = {} as Record<Role, string>;
-
-const post = (route: string, body: object) =>
-  auth.handler(
-    new Request(`${ORIGIN}/api/auth${route}`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Origin: ORIGIN },
-      body: JSON.stringify(body),
-    }),
-  );
-
-async function signIn(email: string) {
-  await post("/email-otp/send-verification-otp", { email, type: "sign-in" });
-  const response = await post("/sign-in/email-otp", { email, otp: code });
-  return response.headers.getSetCookie().join("; ");
-}
-
-beforeAll(async () => {
-  Object.assign(process.env, {
-    WEB_URL: ORIGIN,
-    WEB_AUTH_SECRET: "a-secret-of-at-least-32-characters",
-    WEB_ADMIN_EMAILS: "owner@example.com",
-    WEB_DATABASE_URL: `file:${path.join(folder, "web.db")}`,
-    WEB_RESEND_API_KEY: "re_test",
-    WEB_EMAIL_FROM: "ruc@example.com",
-    API_URL: `http://localhost:${api.port}`,
-    API_ADMIN_KEY: KEY,
-  });
-  const { getAuth } = await import("../src/lib/auth.ts");
-  auth = await getAuth();
-  for (const role of ["read", "write", "admin"] as const) {
-    // oxlint-disable-next-line no-await-in-loop -- each one needs its code
-    await auth.team.invite(`${role}@example.com`, role, "en");
-    // oxlint-disable-next-line no-await-in-loop -- each one needs its code
-    cookies[role] = await signIn(`${role}@example.com`);
-    // oxlint-disable-next-line no-await-in-loop -- each one needs its code
-    const member = await auth.member(new Headers({ Cookie: cookies[role] }));
-    ids[role] = member?.id ?? "";
+const { auth, cookies, ids, call, stop } = await startPlatform((request) => {
+  if (offline) return new Response(null, { status: 400 });
+  const id = new URL(request.url).pathname.split("/")[3];
+  if (request.method === "DELETE") {
+    keys = keys.filter((key) => key.id !== id);
+    return new Response(null, { status: 204 });
   }
+  return Response.json(
+    keys.map((key) =>
+      Object.assign({ name: "key", requests_per_minute: null, expires_at: null }, key, {
+        created_at: null,
+        last_used_at: null,
+        revoked_at: null,
+      }),
+    ),
+  );
 });
 
 beforeEach(() => {
@@ -108,42 +35,20 @@ beforeEach(() => {
   offline = false;
 });
 
-afterAll(async () => {
-  auth.close();
-  await api.stop(true);
-  network.mockRestore();
-  log.mockRestore();
-  rmSync(folder, { recursive: true });
-});
+afterAll(stop);
 
-interface Call {
-  as?: Role;
-  id?: string;
-  body?: unknown;
-  query?: string;
-  origin?: string;
-}
-
-async function call(file: string, method: string, options: Call = {}) {
-  const { as, id = "", body, query = "", origin = ORIGIN } = options;
-  const handlers = await import(`../src/app/api/team/${file}/route.ts`);
-  const request = new Request(`${ORIGIN}/api/team${query}`, {
-    method,
-    headers: { ...(as && { Cookie: cookies[as] }), Origin: origin },
-    ...(body !== undefined && { body: JSON.stringify(body) }),
-  });
-  const response: Response = await handlers[method](request, { params: Promise.resolve({ id }) });
-  const text = await response.text();
-  return { status: response.status, body: text ? JSON.parse(text) : undefined };
-}
-
-const operations: [string, string, Call, number][] = [
-  ["members", "GET", {}, 200],
-  ["members/[id]", "PATCH", { id: "nobody", body: { role: "read" } }, 404],
-  ["members/[id]", "DELETE", { id: "nobody" }, 404],
-  ["invitations", "GET", {}, 200],
-  ["invitations", "POST", { body: { email: "new@example.com", role: "read", lang: "es" } }, 204],
-  ["invitations/[id]", "DELETE", { id: "nobody" }, 404],
+const operations: [string, string, NonNullable<Parameters<typeof call>[2]>, number][] = [
+  ["team/members", "GET", {}, 200],
+  ["team/members/[id]", "PATCH", { params: { id: "nobody" }, body: { role: "read" } }, 404],
+  ["team/members/[id]", "DELETE", { params: { id: "nobody" } }, 404],
+  ["team/invitations", "GET", {}, 200],
+  [
+    "team/invitations",
+    "POST",
+    { body: { email: "new@example.com", role: "read", lang: "es" } },
+    204,
+  ],
+  ["team/invitations/[id]", "DELETE", { params: { id: "nobody" } }, 404],
 ];
 
 test.each(operations)("%s %s is only for administrators", async (file, method, options, status) => {
@@ -163,7 +68,11 @@ test.each(operations)("%s %s is only for administrators", async (file, method, o
 
 test("other sites cannot change the team with the session of an administrator", async () => {
   const origin = "https://evil.example";
-  const answer = await call("members/[id]", "DELETE", { as: "admin", id: ids.read, origin });
+  const answer = await call("team/members/[id]", "DELETE", {
+    as: "admin",
+    params: { id: ids.read },
+    origin,
+  });
   expect(answer).toEqual({ status: 403, body: { code: "foreign_origin" } });
 });
 
@@ -173,11 +82,11 @@ test.each([
   { email: "new@example.com", role: "read", lang: "fr" },
   null,
 ])("an invalid invitation is rejected: %p", async (body) => {
-  expect((await call("invitations", "POST", { as: "admin", body })).status).toBe(400);
+  expect((await call("team/invitations", "POST", { as: "admin", body })).status).toBe(400);
 });
 
 async function counts() {
-  const { body } = await call("members", "GET", { as: "admin", query: "?page=1" });
+  const { body } = await call("team/members", "GET", { as: "admin", query: "?page=1" });
   return Object.fromEntries(
     body.items.map((item: { email: string; keys: number | null }) => [item.email, item.keys]),
   );
@@ -206,18 +115,18 @@ test("a lower role revokes only the keys that it does not allow, and a removal a
     { id: foreign ?? "", owner: ids.read, scope: "read" },
     { id: shared ?? "", owner: null, scope: "write" },
   ];
-  const change = { as: "admin", id: ids.write } as const;
-  const lowered = await call("members/[id]", "PATCH", { ...change, body: { role: "read" } });
+  const change = { as: "admin", params: { id: ids.write } } as const;
+  const lowered = await call("team/members/[id]", "PATCH", { ...change, body: { role: "read" } });
   expect(lowered.status).toBe(204);
   expect(keys.map(({ id }) => id)).toEqual([read, foreign, shared] as string[]);
 
   offline = true;
-  expect(await call("members/[id]", "DELETE", change)).toEqual({
+  expect(await call("team/members/[id]", "DELETE", change)).toEqual({
     status: 502,
     body: { code: "keys_not_revoked" },
   });
   expect(await auth.member(new Headers({ Cookie: cookies.write }))).toBeNull();
   offline = false;
-  expect((await call("members/[id]", "DELETE", change)).status).toBe(204);
+  expect((await call("team/members/[id]", "DELETE", change)).status).toBe(204);
   expect(keys.map(({ id }) => id)).toEqual([foreign, shared] as string[]);
 });

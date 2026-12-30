@@ -171,11 +171,11 @@ Go:
 
 - **Design.** The approved one is described in #65, and the issue of each page names its screens. It is minimalist and rectangular. States use the `status-*` colours of `packages/ui` (`success`, `progress`, `warning`, `problem`, `neutral`), each with `-soft` for the background and `-mark` for the square, always next to a text.
 - **Logos of other companies** come from `@ridemountainpig/svgl-react`. The rest of the icons come from `lucide-react`.
-- **Results.** `createQueryClient` shows a toast for every failed query or operation, so a view never handles API errors by itself. An operation that creates, changes or deletes something declares its success text in `meta.success`. Give each new type of error its text in `src/components/error-text.tsx`.
+- **Results.** `createQueryClient` shows a toast for every failed query or operation, so a view never handles API errors by itself. The exception is a problem that the view explains in the place of the data, such as a registry that is not loaded: the query lists its code in `meta.explained`. An operation that creates, changes or deletes something declares its success text in `meta.success`. Give each new type of error its text in `src/components/error-text.tsx`.
 - **One table per view.** When a page has several lists, each one goes in its own tab.
-- **Lists** use the views of `src/components`: `Pager`, `ListLoading`, `ListEmpty` and `ListFailed`. On phones they hide the columns that matter less.
-- **Sessions and permissions.** Every page except the sign-in calls `requireMember`, because a layout does not run on every navigation, and every internal route is made with `route`. Both need a permission of `packages/auth/src/roles.ts`, the only place that says what each role can do. A test checks that no page or route is left out.
-- **Calls to the API** go through the internal routes, with `getApi` on the server. The browser uses `request`, which checks the answers. The owner key never leaves the server.
+- **Lists** use the views of `src/components`: `DataTable` (TanStack Table, with the pages, filters and order done by the server), `Pager`, `ListLoading`, `ListEmpty` and `ListFailed`. On phones they hide the columns that matter less.
+- **Sessions and permissions.** Every page except the sign-in calls `requireMember`, because a layout does not run on every navigation, and every internal route is made with `route`, which also limits the requests of each member. Both need a permission of `packages/auth/src/roles.ts`, the only place that says what each role can do. A test checks that no page or route is left out.
+- **Calls to the API** go through the internal routes, with `getApi` on the server. The browser uses `request`, which checks the answers. `apiFailure` turns the errors of the API into the codes of `errors.ts`. The owner key never leaves the server, and `test/secrets.test.ts` checks it in the code for the browser.
 - After any change to the interface, look at it in the browser, on a computer and on a phone, with both themes.
 
 ### Sign-in

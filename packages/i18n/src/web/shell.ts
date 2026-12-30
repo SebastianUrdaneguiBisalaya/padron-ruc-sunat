@@ -3,8 +3,9 @@ import { defineTexts } from "../texts.ts";
 export const shellTexts = defineTexts({
   en: {
     name: "RUC Lookup",
+    description: "Look up Peruvian taxpayers and manage the service.",
     menu: "Menu",
-    home: "Home",
+    taxpayers: "Taxpayers",
     team: "Team",
     account: "Account",
     language: "Language",
@@ -14,8 +15,9 @@ export const shellTexts = defineTexts({
   },
   es: {
     name: "Consulta de RUC",
+    description: "Consulta contribuyentes del Perú y administra el servicio.",
     menu: "Menú",
-    home: "Inicio",
+    taxpayers: "Contribuyentes",
     team: "Equipo",
     account: "Cuenta",
     language: "Idioma",
