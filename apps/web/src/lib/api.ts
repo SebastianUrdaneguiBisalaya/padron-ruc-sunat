@@ -1,4 +1,4 @@
-import { Client } from "peru-ruc-lookup";
+import { APIError, Client, InvalidRUCError, NetworkError } from "peru-ruc-lookup";
 import { z } from "zod";
 
 import "server-only";
@@ -24,6 +24,24 @@ export function getApi(): Client {
   const { API_URL: baseUrl, API_ADMIN_KEY: key } = result.data;
   client = new Client(key, baseUrl ? { baseUrl } : {});
   return client;
+}
+
+/** How the platform answers the problems that the API explains. */
+const failures: Record<string, { status: number; code: string }> = {
+  invalid_ruc: { status: 400, code: "invalid_ruc" },
+  invalid_query: { status: 400, code: "invalid_search" },
+  ruc_not_found: { status: 404, code: "ruc_not_found" },
+  no_data: { status: 503, code: "no_data" },
+  search_unavailable: { status: 503, code: "search_unavailable" },
+};
+
+/** The answer for an error of the API, or undefined if the error is another one. */
+export function apiFailure(error: unknown) {
+  if (error instanceof InvalidRUCError) return failures["invalid_ruc"];
+  if (!(error instanceof APIError || error instanceof NetworkError)) return undefined;
+  const known = error instanceof APIError ? failures[error.code ?? ""] : undefined;
+  if (!known) console.error("The API failed:", error);
+  return known ?? { status: 502, code: "api_unavailable" };
 }
 
 /** Revokes the keys of a member whose scope is not allowed any more. */

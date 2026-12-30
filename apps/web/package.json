@@ -17,6 +17,7 @@
     "@peru-ruc-lookup/ui": "workspace:*",
     "@ridemountainpig/svgl-react": "catalog:",
     "@tanstack/react-query": "catalog:",
+    "@tanstack/react-table": "catalog:",
     "lucide-react": "catalog:",
     "next": "catalog:",
     "next-themes": "catalog:",

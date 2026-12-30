@@ -1,5 +1,5 @@
 import { isLang } from "@peru-ruc-lookup/i18n";
-import { homeTexts } from "@peru-ruc-lookup/i18n/web/home";
+import { shellTexts } from "@peru-ruc-lookup/i18n/web/shell";
 import { TooltipProvider } from "@peru-ruc-lookup/ui/components/tooltip";
 import type { Metadata } from "next";
 import { Geist_Mono, Instrument_Sans } from "next/font/google";
@@ -25,7 +25,7 @@ const mono = Geist_Mono({
 export async function generateMetadata({ params }: LayoutProps<"/[lang]">): Promise<Metadata> {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
-  const { title, description } = homeTexts[lang];
+  const { name: title, description } = shellTexts[lang];
   return {
     title,
     description,

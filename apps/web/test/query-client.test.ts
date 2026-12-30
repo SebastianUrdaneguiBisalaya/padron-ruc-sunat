@@ -3,6 +3,7 @@ import { beforeEach, expect, spyOn, test } from "bun:test";
 import { toast } from "sonner";
 
 import { createQueryClient } from "../src/lib/query-client.tsx";
+import { RequestError } from "../src/lib/request.ts";
 
 const success = spyOn(toast, "success").mockReturnValue("");
 const failure = spyOn(toast, "error").mockReturnValue("");
@@ -46,4 +47,20 @@ test("the same error in several queries has one identifier, so it shows once", a
     { id: "unknown" },
     { id: "unknown" },
   ]);
+});
+
+test("a problem that the view explains shows no message", async () => {
+  const client = createQueryClient();
+  const ask = (code: string) =>
+    client
+      .fetchQuery({
+        queryKey: [code],
+        queryFn: () => Promise.reject(new RequestError(code)),
+        meta: { explained: ["no_data"] },
+      })
+      .catch(() => {});
+  await ask("no_data");
+  expect(failure).not.toHaveBeenCalled();
+  await ask("offline");
+  expect(failure.mock.lastCall?.[1]).toEqual({ id: "offline" });
 });
