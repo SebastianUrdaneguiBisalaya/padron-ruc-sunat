@@ -330,6 +330,50 @@ export interface KeyUsageOptions extends UsageRange {
   interval?: "day" | "hour";
 }
 
+const mcpClientPageSchema = z
+  .object({
+    items: z.array(
+      z
+        .object({
+          name: z.string().nullable(),
+          version: z.string().nullable(),
+          last_used_at: z.iso.datetime({ offset: true }),
+          key: keySchema,
+        })
+        .transform(({ last_used_at, ...rest }) => ({
+          ...rest,
+          lastUsedAt: new Date(last_used_at),
+        })),
+    ),
+    count: z.int().nonnegative(),
+    total: z.int().nonnegative(),
+  })
+  .refine((page) => page.count === page.items.length);
+/** An MCP client that used a key. It declares its own name and version: they prove nothing. */
+export interface McpClient {
+  /** Null if the client did not declare it. */
+  name: string | null;
+  /** Null if the client did not declare it. */
+  version: string | null;
+  lastUsedAt: Date;
+  key: Key;
+}
+export interface McpClientPage {
+  items: McpClient[];
+  /** Number of items in this page. */
+  count: number;
+  /** Number of clients in all the pages. */
+  total: number;
+}
+export interface ListMcpClientsOptions {
+  /** Return only the clients of the keys with exactly this owner. */
+  owner?: string;
+  /** Items per page, from 1 to 100. Default: 50. */
+  limit?: number;
+  /** Clients to skip. */
+  offset?: number;
+}
+
 export interface ClientOptions {
   /** Address of the deployment. Default: `http://127.0.0.1:8080`. */
   baseUrl?: string;
@@ -593,6 +637,21 @@ export class Client {
     const { from, to, timezone, interval } = options;
     const path = withQuery("/v1/usage/" + id, { from, to, timezone, interval });
     const result = keyUsageSchema.safeParse(await this.#request("GET", path, 200, signal));
+    if (!result.success) throw new APIError(200);
+    return result.data;
+  }
+
+  /**
+   * Returns a page of the MCP clients that used each key, from the last to the first. Needs
+   * the owner key. Fails with the code `invalid_query` if an option is not valid.
+   */
+  async listMcpClients(
+    options: ListMcpClientsOptions = {},
+    signal?: AbortSignal,
+  ): Promise<McpClientPage> {
+    const { owner, limit, offset } = options;
+    const path = withQuery("/v1/mcp-clients", { owner, limit, offset });
+    const result = mcpClientPageSchema.safeParse(await this.#request("GET", path, 200, signal));
     if (!result.success) throw new APIError(200);
     return result.data;
   }

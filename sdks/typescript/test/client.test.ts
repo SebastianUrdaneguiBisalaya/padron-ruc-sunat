@@ -500,3 +500,36 @@ test("usage of the keys", async () => {
     await server.stop(true);
   }
 });
+
+test("list the MCP clients", async () => {
+  const key = { id: "a".repeat(32), name: "demo", scope: "read" } as const;
+  const paths: string[] = [];
+  let count = 1;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      paths.push(pathname + search);
+      const item = { name: "Assistant", version: null, last_used_at: "2026-01-01T00:00:00Z", key };
+      return Response.json({ items: [item], count, total: 9 });
+    },
+  });
+  try {
+    const client = new Client("owner", { baseUrl: String(server.url) });
+    const page = await client.listMcpClients({ owner: "ana", limit: 1, offset: 2 });
+    expect(page).toMatchObject({ count: 1, total: 9 });
+    expect(page.items[0]).toMatchObject({
+      name: "Assistant",
+      version: null,
+      lastUsedAt: new Date("2026-01-01T00:00:00Z"),
+      key,
+    });
+    count = 2;
+    const error: unknown = await client.listMcpClients().catch((err: unknown) => err);
+    expect(error).toBeInstanceOf(APIError);
+    expect(paths).toEqual(["/v1/mcp-clients?owner=ana&limit=1&offset=2", "/v1/mcp-clients"]);
+  } finally {
+    await server.stop(true);
+  }
+});

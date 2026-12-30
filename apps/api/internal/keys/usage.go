@@ -44,10 +44,12 @@ type bucket struct {
 type pending struct {
 	counts   map[bucket]Counts
 	lastUsed map[string]time.Time
+	// clients has the MCP clients of each key by name.
+	clients map[string]map[string]ClientUse
 }
 
 func newPending() pending {
-	return pending{map[bucket]Counts{}, map[string]time.Time{}}
+	return pending{map[bucket]Counts{}, map[string]time.Time{}, map[string]map[string]ClientUse{}}
 }
 
 func (p pending) add(b bucket, counts Counts, used time.Time) {
@@ -104,6 +106,11 @@ func (s *Store) flush(ctx context.Context) error {
 		for b, counts := range taken.counts {
 			s.pending.add(b, counts, taken.lastUsed[b.key])
 		}
+		for id, clients := range taken.clients {
+			for name, use := range clients {
+				s.pending.addClient(id, name, use)
+			}
+		}
 	}
 	return err
 }
@@ -111,7 +118,7 @@ func (s *Store) flush(ctx context.Context) error {
 func (s *Store) save(ctx context.Context, p pending) error {
 	now := s.now()
 	purge := now.Sub(s.purged) >= 24*time.Hour
-	if len(p.counts) == 0 && !purge {
+	if len(p.counts) == 0 && len(p.clients) == 0 && !purge {
 		return nil
 	}
 	tx, err := s.db.BeginTx(ctx, nil)
@@ -132,10 +139,18 @@ func (s *Store) save(ctx context.Context, p pending) error {
 			return err
 		}
 	}
+	for id, clients := range p.clients {
+		if err := saveClients(ctx, tx, id, clients); err != nil {
+			return err
+		}
+	}
 	if purge {
 		// One day more than a year, so that a range of 12 months is whole in any time zone.
 		oldest := now.AddDate(-1, 0, -1)
 		if _, err := tx.ExecContext(ctx, "DELETE FROM key_usage WHERE hour<?", hour(oldest)); err != nil {
+			return err
+		}
+		if _, err := tx.ExecContext(ctx, "DELETE FROM mcp_clients WHERE used_at<?", oldest.Unix()); err != nil {
 			return err
 		}
 		if _, err := tx.ExecContext(ctx, "DELETE FROM api_keys WHERE revoked_at<?", oldest.Unix()); err != nil {

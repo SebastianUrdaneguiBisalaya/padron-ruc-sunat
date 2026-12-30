@@ -55,6 +55,7 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | `revokeKey(id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
 | `listUsage({ from, to, timezone, owner, limit, offset })` | Owner key | A page of the active and revoked keys with their usage |
 | `keyUsage(id, { from, to, timezone, interval })` | Owner key | The usage of a key by operation and by day or hour |
+| `listMcpClients({ owner, limit, offset })` | Owner key | A page of the MCP clients that used each key, with the name and version that they declare |
 
 The `write` scope includes `read`. The owner key is the `API_ADMIN_KEY` of the deployment,
 and can use every operation.

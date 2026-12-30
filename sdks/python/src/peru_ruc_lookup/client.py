@@ -224,6 +224,34 @@ class KeyUsageDetail(KeyUsage):
     """Every day or hour of the range in order, also those without requests."""
 
 
+class McpClient(BaseModel):
+    """An MCP client that used a key. It declares its name and version: they prove nothing."""
+
+    name: str | None
+    """None if the client did not declare it."""
+    version: str | None
+    """None if the client did not declare it."""
+    last_used_at: datetime
+    key: Key
+
+
+class McpClientPage(BaseModel):
+    """MCP clients, from the last to the first that used its key."""
+
+    items: list[McpClient]
+    count: int = Field(ge=0)
+    """Number of items in this page."""
+    total: int = Field(ge=0)
+    """Number of clients in all the pages."""
+
+
+def _mcp_client_page(response: httpx.Response) -> McpClientPage:
+    page = _decode(response, TypeAdapter(McpClientPage))
+    if page.count != len(page.items):
+        raise _response_error(response)
+    return page
+
+
 def _key_input(
     name: str,
     scope: Scope,
@@ -241,7 +269,7 @@ def _key_input(
     return body
 
 
-def _usage_path(path: str, **values: object) -> str:
+def _query_path(path: str, **values: object) -> str:
     query = {
         name.rstrip("_"): value.isoformat() if isinstance(value, date) else value
         for name, value in values.items()
@@ -573,7 +601,7 @@ class Client:
         default. The time zone is an IANA name, and UTC by default. The limit goes from 1
         to 100, and is 50 by default. With owner, return only its keys.
         """
-        path = _usage_path(
+        path = _query_path(
             "/v1/usage",
             from_=from_,
             to=to,
@@ -598,11 +626,26 @@ class Client:
         The range is that of list_usage. Raises NotFoundError if there is no such key, or if
         it was revoked more than 12 months ago.
         """
-        path = _usage_path(
+        path = _query_path(
             _key_path(key_id, "usage"), from_=from_, to=to, timezone=timezone, interval=interval
         )
         response = self._request("GET", 200, path)
         return _decode(response, TypeAdapter(KeyUsageDetail))
+
+    def list_mcp_clients(
+        self,
+        *,
+        owner: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> McpClientPage:
+        """Return a page of the MCP clients that used each key. Requires admin.
+
+        They go from the last to the first. The limit goes from 1 to 100, and is 50 by
+        default. With owner, return only the clients of its keys.
+        """
+        path = _query_path("/v1/mcp-clients", owner=owner, limit=limit, offset=offset)
+        return _mcp_client_page(self._request("GET", 200, path))
 
 
 class AsyncClient:
@@ -808,7 +851,7 @@ class AsyncClient:
         default. The time zone is an IANA name, and UTC by default. The limit goes from 1
         to 100, and is 50 by default. With owner, return only its keys.
         """
-        path = _usage_path(
+        path = _query_path(
             "/v1/usage",
             from_=from_,
             to=to,
@@ -833,8 +876,23 @@ class AsyncClient:
         The range is that of list_usage. Raises NotFoundError if there is no such key, or if
         it was revoked more than 12 months ago.
         """
-        path = _usage_path(
+        path = _query_path(
             _key_path(key_id, "usage"), from_=from_, to=to, timezone=timezone, interval=interval
         )
         response = await self._request("GET", 200, path)
         return _decode(response, TypeAdapter(KeyUsageDetail))
+
+    async def list_mcp_clients(
+        self,
+        *,
+        owner: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> McpClientPage:
+        """Return a page of the MCP clients that used each key. Requires admin.
+
+        They go from the last to the first. The limit goes from 1 to 100, and is 50 by
+        default. With owner, return only the clients of its keys.
+        """
+        path = _query_path("/v1/mcp-clients", owner=owner, limit=limit, offset=offset)
+        return _mcp_client_page(await self._request("GET", 200, path))

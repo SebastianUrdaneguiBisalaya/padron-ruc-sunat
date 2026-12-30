@@ -8,7 +8,7 @@ Instructions for coding agents working in this repository.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
-Current state: version 0.1.0 of everything is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers the `lookup_ruc` tool; and the three SDKs cover every operation of the API. The [releases](#releases) section has the names and destinations.
+Current state: version 0.1.0 of everything is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers tools to look up and search taxpayers; and the three SDKs cover every operation of the API. The [releases](#releases) section has the names and destinations.
 
 ## Hard rules
 
@@ -99,7 +99,7 @@ Pitfalls:
 - **Key owner.** An optional text that says who uses a key, to filter the usage. The API has no users and gives it no meaning. A key without an owner is shared.
 - **Limits and expiry of a key.** Both are optional and set when the key is created. The limit is in requests per minute and applies to what counts as usage. It is a token bucket in memory, so it starts again when the API restarts. The owner key has neither.
 - **On-demand sync.** `POST /v1/syncs` (`write` scope) starts the same job as the schedule, in the background, and answers 202. If a sync is already running it answers 409. `GET /v1/syncs/latest` (`read` scope) reports its state, and `GET /v1/syncs/latest/events` (`read` scope) streams it as Server-Sent Events until the sync ends.
-- **MCP.** Optional, enabled with `COMPOSE_PROFILES=mcp`. It is a thin layer over the API through the TypeScript SDK and never opens the database. It forwards the API key sent by the MCP client and stores none.
+- **MCP.** Optional, enabled with `COMPOSE_PROFILES=mcp`. It is a thin layer over the API through the TypeScript SDK and never opens the database. It forwards the API key sent by the MCP client and stores none. The `MCP-Client` header tells the API the name and version that the client declares, which are untrusted text: `GET /v1/mcp-clients` (`admin`) lists them, up to 20 for each key. Clients of the 2026 protocol declare them in every request. Those of 2025 do it only in `initialize`, so the server returns them inside the session ID, which clients repeat, and keeps no session.
 - **SDKs are written by hand**, because the API has very few endpoints. `openapi.yaml` describes the contract; a change to the API updates it, the three SDKs and their READMEs in the same pull request.
 
 ## Validation

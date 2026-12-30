@@ -119,6 +119,12 @@ var migrations = [][]string{
 		"ALTER TABLE api_keys ADD COLUMN expires_at INTEGER",
 		"ALTER TABLE api_keys ADD COLUMN requests_per_minute INTEGER NOT NULL DEFAULT 0",
 	},
+	{
+		`CREATE TABLE mcp_clients (
+			key_id TEXT NOT NULL, client TEXT NOT NULL, version TEXT NOT NULL,
+			used_at INTEGER NOT NULL, PRIMARY KEY (key_id, client)
+		) WITHOUT ROWID`,
+	},
 }
 
 func migrate(ctx context.Context, db *sql.DB) error {

@@ -14,6 +14,7 @@ from peru_ruc_lookup import (
     InvalidRUCError,
     KeyUsageDetail,
     LookupResult,
+    McpClientPage,
     NetworkError,
     NotFoundError,
     Sync,
@@ -650,3 +651,38 @@ def test_usage(asynchronous: bool) -> None:
             client.list_usage()
         with pytest.raises(ValueError):
             client.key_usage("../keys")
+
+
+def test_mcp_clients(asynchronous: bool) -> None:
+    paths: list[str] = []
+    count = 1
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        paths.append(req.url.raw_path.decode())
+        item = {
+            "name": "Assistant",
+            "version": None,
+            "last_used_at": "2026-01-01T00:00:00Z",
+            "key": {"id": "a" * 32, "name": "demo", "scope": "read"},
+        }
+        return httpx.Response(200, json={"items": [item], "count": count, "total": 9})
+
+    async def run() -> McpClientPage:
+        transport = httpx.MockTransport(handle)
+        if asynchronous:
+            async with AsyncClient(
+                "owner", http_client=httpx.AsyncClient(transport=transport)
+            ) as sdk:
+                return await sdk.list_mcp_clients(owner="ana", limit=1, offset=2)
+        with Client("owner", http_client=httpx.Client(transport=transport)) as client:
+            return client.list_mcp_clients(owner="ana", limit=1, offset=2)
+
+    page = asyncio.run(run())
+    assert (page.count, page.total) == (1, 9)
+    assert (page.items[0].name, page.items[0].version) == ("Assistant", None)
+    assert page.items[0].last_used_at == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert page.items[0].key.name == "demo"
+    assert paths == ["/v1/mcp-clients?owner=ana&limit=1&offset=2"]
+    count = 2
+    with pytest.raises(APIError):
+        asyncio.run(run())

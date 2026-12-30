@@ -33,6 +33,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.Handle("DELETE /v1/keys/{id}", a.require(keys.Admin, a.revoke))
 	mux.Handle("GET /v1/usage", a.require(keys.Admin, a.listUsage))
 	mux.Handle("GET /v1/usage/{id}", a.require(keys.Admin, a.keyUsage))
+	mux.Handle("GET /v1/mcp-clients", a.require(keys.Admin, a.listClients))
 	mux.HandleFunc("/healthz", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/ruc", methodNotAllowed("GET, HEAD"))
 	// "batch" also matches {ruc}, so its other methods need their own answer.
@@ -51,6 +52,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.HandleFunc("/v1/keys/{id}", methodNotAllowed("DELETE"))
 	mux.HandleFunc("/v1/usage", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/usage/{id}", methodNotAllowed("GET, HEAD"))
+	mux.HandleFunc("/v1/mcp-clients", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "route_not_found", "Route not found.")
 	})
@@ -92,6 +94,7 @@ func (a api) count(required keys.Scope, operation string, next http.HandlerFunc)
 			writeError(w, http.StatusUnauthorized, "unauthorized", "A valid API key is required.")
 			return
 		}
+		a.recordClient(key, r)
 		if key.ID != "" && operation != "" {
 			m := &meter{ResponseWriter: w, operation: operation}
 			w = m
