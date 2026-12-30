@@ -17,10 +17,13 @@ export const examples: readonly SdkExample[] = [
 const client = new Client(
   process.env.API_KEY ?? "",
 );
-const taxpayer =
-  await client.lookup("20131312955");
+const results = await client.lookupMany([
+  "20131312955", "123",
+]);
 
-console.log(taxpayer.name);`,
+for (const row of results) {
+  console.log(row.ruc, row.status);
+}`,
   },
   {
     id: "python",
@@ -32,9 +35,10 @@ from peru_ruc_lookup import Client
 key = os.environ["API_KEY"]
 
 with Client(key) as client:
-    taxpayer = client.lookup(
-        "20131312955")
-    print(taxpayer.name)`,
+    results = client.lookup_many(
+        ["20131312955", "123"])
+    for row in results:
+        print(row.ruc, row.status)`,
   },
   {
     id: "go",
@@ -43,11 +47,13 @@ with Client(key) as client:
     code: `client := peruruc.NewClient(
 	os.Getenv("API_KEY"))
 
-taxpayer, err := client.Lookup(
-	ctx, "20131312955")
+results, err := client.LookupMany(
+	ctx, []string{"20131312955", "123"})
 if err != nil {
 	return err
 }
-fmt.Println(taxpayer.Name)`,
+for _, row := range results {
+	fmt.Println(row.RUC, row.Status)
+}`,
   },
 ];

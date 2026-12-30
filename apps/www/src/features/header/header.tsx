@@ -20,8 +20,8 @@ export function Header({ lang }: SectionProps) {
           </svg>
           <span className="max-[430px]:sr-only">Peru RUC Lookup</span>
         </a>
-        <div className="flex h-full items-center gap-4 sm:gap-7">
-          <nav aria-label={text.main} className="hidden gap-7 md:flex">
+        <div className="flex h-full items-center gap-4 sm:gap-5 lg:gap-7">
+          <nav aria-label={text.main} className="hidden gap-5 md:flex lg:gap-7">
             {text.sections.map(({ id, name }) => (
               <a key={id} href={`#${id}`} className="underline-offset-6 hover:underline">
                 {name}

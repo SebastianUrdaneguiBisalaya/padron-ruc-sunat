@@ -20,7 +20,8 @@ import { Button } from "@peru-ruc-lookup/ui/components/button";
 | --- | --- |
 | `src/components` | Components, one file each |
 | `src/hooks`, `src/lib` | What the components need |
-| `src/styles/globals.css` | Colours of both themes, radius and fonts |
+| `src/styles/colors.css` | Colours of both themes, which the landing page uses too |
+| `src/styles/globals.css` | Radius, fonts and base styles |
 | `src/styles/shadcn.css` | Animations and variants of shadcn/ui, copied from its package |
 | `scripts/add.ts` | `make ui-add` |
 

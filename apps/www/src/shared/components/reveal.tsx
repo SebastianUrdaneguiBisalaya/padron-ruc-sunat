@@ -5,25 +5,44 @@ import { useEffect, useRef } from "react";
 import type { ReactNode } from "react";
 
 interface RevealProps {
-  /** "wipe" uncovers the row from the left; "count" lights the squares one by one. */
-  effect: "wipe" | "count";
+  /**
+   * "wipe" uncovers the row from the left; "count" lights the squares one by one; "conversation"
+   * shows the parts of each turn in order.
+   */
+  effect: "wipe" | "count" | "conversation";
   className: string;
   children: ReactNode;
 }
 
-function play(element: HTMLElement, effect: RevealProps["effect"]) {
+/** Shows the first frame at once and waits, so that nothing disappears when it starts. */
+function prepare(element: HTMLElement, effect: RevealProps["effect"]): gsap.core.Tween {
+  if (effect === "conversation") {
+    return gsap.from(element.querySelectorAll(":scope > * > *"), {
+      paused: true,
+      opacity: 0,
+      y: 6,
+      duration: 0.35,
+      stagger: 0.55,
+      clearProps: "opacity,transform",
+    });
+  }
   if (effect === "wipe") {
-    gsap.fromTo(
+    return gsap.fromTo(
       element,
       { clipPath: "inset(0 68% 0 0)" },
-      { clipPath: "inset(0 0% 0 0)", duration: 1.4, ease: "steps(24)", clearProps: "clipPath" },
+      {
+        paused: true,
+        clipPath: "inset(0 0% 0 0)",
+        duration: 1.4,
+        ease: "steps(24)",
+        clearProps: "clipPath",
+      },
     );
-    return;
   }
-  gsap.fromTo(
+  return gsap.fromTo(
     element.children,
     { opacity: 0.12 },
-    { opacity: 1, duration: 0.01, stagger: 0.016, clearProps: "opacity" },
+    { paused: true, opacity: 1, duration: 0.01, stagger: 0.016, clearProps: "opacity" },
   );
 }
 
@@ -36,12 +55,13 @@ export function Reveal({ effect, className, children }: RevealProps) {
     if (!element) return;
 
     const media = gsap.matchMedia();
-    media.add("(prefers-reduced-motion: no-preference)", (context) => {
+    media.add("(prefers-reduced-motion: no-preference)", () => {
+      const animation = prepare(element, effect);
       const observer = new IntersectionObserver(
         ([entry]) => {
           if (!entry?.isIntersecting) return;
           observer.disconnect();
-          context.add(() => play(element, effect));
+          animation.play();
         },
         { threshold: 0.15 },
       );
