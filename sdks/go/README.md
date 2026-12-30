@@ -64,7 +64,7 @@ Every method takes a `context.Context` first.
 | --- | --- | --- |
 | `Lookup(ctx, ruc)` | `Read` | The taxpayer |
 | `LookupMany(ctx, rucs)` | `Read` | One result for each of up to 100 RUCs, in the same order |
-| `ListTaxpayers(ctx, opts)` | `Read` | A page of the registry, with its `Items`, `Count` and `Total` |
+| `ListTaxpayers(ctx, opts)` | `Read` | A page of the registry, or of a search by name, with its `Items`, `Count` and `Total` |
 | `LatestSync(ctx)` | `Read` | The state of the running or most recent sync |
 | `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
 | `StartSync(ctx)` | `Write` | The state of the sync that was started in the background |
@@ -100,7 +100,7 @@ for _, result := range results {
 }
 ```
 
-### List the registry
+### List and search the registry
 
 `ListTaxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
 Use `Offset` to jump to a page. To read the whole registry, pass in `After` the last RUC of the
@@ -122,6 +122,15 @@ for {
 	opts.After = page.Items[page.Count-1].RUC
 }
 ```
+
+To find taxpayers by name, pass in `Search` up to 10 words, in any order:
+
+```go
+page, err := client.ListTaxpayers(ctx, peruruc.ListOptions{Search: "garcia lopez", Limit: 20})
+```
+
+The search ignores case, accents and punctuation. A word of three or more characters also
+matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
 ### Follow a sync
 

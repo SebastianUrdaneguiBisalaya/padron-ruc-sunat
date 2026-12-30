@@ -81,7 +81,7 @@ export interface TaxpayerPage {
   items: Taxpayer[];
   /** Number of items in this page. */
   count: number;
-  /** Number of taxpayers in the registry. */
+  /** Number of taxpayers in the registry, or of matches in all the pages of a search. */
   total: number;
 }
 export interface ListTaxpayersOptions {
@@ -91,6 +91,11 @@ export interface ListTaxpayersOptions {
   offset?: number;
   /** Return only greater RUCs. The fast way to read the whole registry. */
   after?: string;
+  /**
+   * Return only the taxpayers whose name has all these words, in any order. Case and
+   * accents do not matter. Three or more characters also match the start of a word.
+   */
+  search?: string;
 }
 
 const progressSchema = z
@@ -312,17 +317,17 @@ export class Client {
   }
 
   /**
-   * Returns a page of the registry in ascending RUC order. Fails with InvalidRUCError if
+   * Returns a page of the registry, or of a search, in ascending RUC order. Fails with InvalidRUCError if
    * `after` is malformed, and with the code `invalid_query` if another option is not valid.
    */
   async listTaxpayers(
     options: ListTaxpayersOptions = {},
     signal?: AbortSignal,
   ): Promise<TaxpayerPage> {
-    const { limit, offset, after } = options;
+    const { limit, offset, after, search } = options;
     if (after !== undefined && !rucSchema.safeParse(after).success) throw new InvalidRUCError();
     const query = new URLSearchParams();
-    for (const [name, value] of Object.entries({ limit, offset, after })) {
+    for (const [name, value] of Object.entries({ limit, offset, after, search })) {
       if (value !== undefined) query.set(name, String(value));
     }
     const path = query.size ? "/v1/ruc?" + String(query) : "/v1/ruc";

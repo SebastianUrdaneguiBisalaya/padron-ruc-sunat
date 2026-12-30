@@ -41,11 +41,12 @@ This is an independent project. It is not affiliated with or endorsed by SUNAT.
 | Resource | Measured | Recommended |
 | --- | --- | --- |
 | Memory | Up to 120 MiB for the API during a sync, and 17 MiB for the MCP server | 1 GB |
-| Disk | 1.9 GB for the registry, and up to 4.3 GB while a sync replaces it | 10 GB free |
+| Disk | 2.1 GB for the registry, and about 4.7 GB while a sync replaces it | 10 GB free |
 
-These are the peaks of two full syncs in Docker on December 29, 2026, sampled every few
-seconds. The disk figures do not include the Docker images or the temporary files that
-SQLite uses to build the index. The recommendations leave room for them and for growth.
+The memory figures are the peaks of two full syncs of version 0.1.0 in Docker on December 29,
+2026. The size of the registry comes from the [benchmark](#performance), and a sync needs room
+for the old registry, the new one and the downloaded file. The disk figures do not include the
+Docker images or the temporary files that SQLite uses to build the indexes. The recommendations leave room for them and for growth.
 
 ## Installation
 
@@ -131,7 +132,7 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `GET /healthz` | Public | Check that the API is running |
 | `GET /v1/ruc/{ruc}` | `read` | Look up a taxpayer |
 | `POST /v1/ruc/batch` | `read` | Look up to 100 taxpayers in one request |
-| `GET /v1/ruc` | `read` | List the registry in pages |
+| `GET /v1/ruc` | `read` | List the registry in pages, or search it by name |
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
 | `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
@@ -194,10 +195,10 @@ curl -H "Authorization: Bearer $API_KEY" -d '{"rucs": ["00123456789", "999999999
 }
 ```
 
-### List the registry
+### List and search the registry
 
 `GET /v1/ruc` returns taxpayers in ascending RUC order, with the number of items in the page
-and in the whole registry:
+and in the whole registry, or of all the matches of a search:
 
 ```json
 {"items": [{"ruc": "00123456789", "name": "CAFÉ PEÑA & LUNA", "...": "..."}], "count": 1, "total": 1}
@@ -208,9 +209,17 @@ and in the whole registry:
 | `limit` | `50` | Items per page, from 1 to 100 |
 | `offset` | `0` | Taxpayers to skip |
 | `after` | None | Return only the RUCs greater than this one. It cannot be combined with `offset`. |
+| `search` | None | Return only the taxpayers whose name has all these words, up to 10 |
 
 Use `offset` to jump to a page. To read the whole registry, send in `after` the last RUC of
 the previous page until a page is empty: a deep `offset` is much slower.
+
+A search such as `?search=garcia+lopez` finds the words in any order, and ignores case, accents
+and punctuation:
+
+- A word of three or more characters also matches the start of a longer one: `lop` finds
+  `LOPEZ`. A shorter one matches only the whole word.
+- Initials count as one word, so `SAC` and `S.A.C.` give the same results.
 
 ### Handle errors
 
@@ -223,12 +232,13 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_ruc` | The RUC does not have exactly 11 digits |
-| 400 | `invalid_query` | `limit` or `offset` is not valid, or `offset` was sent with `after` |
+| 400 | `invalid_query` | `limit`, `offset` or `search` is not valid, or `offset` was sent with `after` |
 | 401 | `unauthorized` | The key is missing, unknown or revoked |
 | 403 | `forbidden` | The key does not have the required scope |
 | 404 | `ruc_not_found` | The RUC is not in the registry |
 | 409 | `sync_running` | A sync is already running |
 | 503 | `no_data` | The registry has not been loaded yet. `Retry-After` says how long to wait. |
+| 503 | `search_unavailable` | Version 0.1.0 loaded the registry, without an index of names. The sync that starts with the new version adds it; the other lookups work meanwhile. |
 
 ### Start and follow a sync
 
@@ -451,22 +461,26 @@ docker compose cp api:/data/padron.db.keys.db ./keys-backup.db
 
 ## Performance
 
-A full sync took about one and a half minutes, including the download, on an Apple M2 with
-8 cores and 16 GiB of memory, running the API code directly on macOS. It loaded
-18,608,609 rows on December 29, 2026. Times are in seconds:
+A full sync took about two minutes, including the download, on an Apple M2 with 8 cores and
+16 GiB of memory, running the API code directly on macOS. It loaded 18,611,597 rows on
+December 29, 2026. Times are in seconds:
 
 | Workers | Download | Verify | Load | Index | Total |
 | ---: | ---: | ---: | ---: | ---: | ---: |
-| 1 | 28.5 | 5.6 | 49.9 | 12.1 | 96.1 |
-| 2 | 28.5 | 5.6 | 48.2 | 12.3 | 94.6 |
-| 4 | 28.5 | 5.6 | 46.4 | 12.0 | 92.5 |
+| 1 | 26.8 | 5.6 | 46.9 | 44.0 | 123.3 |
+| 2 | 26.8 | 5.6 | 46.7 | 44.1 | 123.2 |
+| 4 | 26.8 | 5.6 | 45.9 | 43.2 | 121.5 |
 
 The file was downloaded once, and that time depends mainly on SUNAT and the network. More
 workers help little, because SQLite allows only one writer at a time.
 
+Most of the time to index goes to the names. On the same data and hardware, a search for
+`garcia lopez maria` took 0.3 seconds and one for `mar`, with almost 2 million matches, 1.2
+seconds.
+
 The full results are in [`benchmarks/`](benchmarks): the
-[run above](benchmarks/20261229-010550.txt) and a
-[second run](benchmarks/20261229-011154.txt) without the download. To measure your own
+[run above](benchmarks/20261229-230731.txt) and
+[one of version 0.1.0](benchmarks/20261229-010550.txt), which did not index the names. To measure your own
 hardware, see [Benchmarks](CONTRIBUTING.md#benchmarks).
 
 ## Storage options

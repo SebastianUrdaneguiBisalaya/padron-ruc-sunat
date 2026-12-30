@@ -9,7 +9,7 @@ import (
 
 // Schedule runs until cancellation and waits for all calls to run to return.
 // Job.Run arbitrates overlaps with both startup and scheduled syncs.
-func Schedule(ctx context.Context, schedule cron.Schedule, zone *time.Location, hasData bool, run func(context.Context) error) {
+func Schedule(ctx context.Context, schedule cron.Schedule, zone *time.Location, complete bool, run func(context.Context) error) {
 	trigger := func() {
 		// A tick can arrive while the scheduler is stopping.
 		if ctx.Err() != nil {
@@ -21,7 +21,7 @@ func Schedule(ctx context.Context, schedule cron.Schedule, zone *time.Location, 
 	c := cron.New(cron.WithLocation(zone))
 	c.Schedule(schedule, cron.FuncJob(trigger))
 	c.Start()
-	if !hasData {
+	if !complete {
 		trigger()
 	}
 	<-ctx.Done()

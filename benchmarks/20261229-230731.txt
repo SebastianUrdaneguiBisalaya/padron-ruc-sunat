@@ -1,0 +1,14 @@
+Date: 2026-12-29T23:07:31-05:00
+Hardware: Apple M2, 8 cores, 16 GiB, macOS 27.0.1, go1.26.1
+Sample: header and first 1000000 data lines, zipped again outside the timer.
+Seconds. Total sums the stages. Download and verification are timed once per archive.
+A dash means no transfer. Index covers RUCs and names, the final commit and publication.
+Download time depends mainly on SUNAT and the network.
+
+Input       Rows Rejected   ZIP bytes Workers Download Verify    Load   Index   Total    DB bytes
+sample   1000000        0    19780443       1        -  0.256   2.409   1.848   4.513   109793280
+sample   1000000        0    19780443       2        -  0.256   2.400   1.864   4.520   109793280
+sample   1000000        0    19780443       4        -  0.256   2.366   1.845   4.467   109793280
+full    18611598        1   397012630       1   26.838  5.556  46.912  43.976 123.283  2123677696
+full    18611598        1   397012630       2   26.838  5.556  46.711  44.087 123.191  2123677696
+full    18611598        1   397012630       4   26.838  5.556  45.896  43.210 121.500  2123677696

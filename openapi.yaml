@@ -27,7 +27,7 @@ paths:
   /v1/ruc:
     get:
       operationId: listTaxpayers
-      summary: List the registry in ascending RUC order, with read, write or admin scope
+      summary: List or search the registry in ascending RUC order, with read, write or admin scope
       description: |
         Use offset to jump to a page. It walks every skipped row, so a deep one is slow.
         To read the whole registry, send in after the last RUC of the previous page: it
@@ -48,6 +48,14 @@ paths:
           name: after
           description: Return only greater RUCs. The RUC itself may be missing from the registry.
           schema: { $ref: '#/components/schemas/RUC' }
+        - in: query
+          name: search
+          description: |
+            Return only the taxpayers whose name has all these words, from 1 to 10, in any
+            order. Case, accents and punctuation do not matter. A word of three or more
+            characters also matches the start of a longer one. Initials count as one word,
+            so SAC and S.A.C. are the same.
+          schema: { type: string, minLength: 1, maxLength: 100 }
       responses:
         '200':
           description: A page, which is empty after the end of the registry
@@ -57,7 +65,7 @@ paths:
         '400': { $ref: '#/components/responses/InvalidPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
-        '503': { $ref: '#/components/responses/NoData' }
+        '503': { $ref: '#/components/responses/NoSearch' }
   /v1/ruc/batch:
     post:
       operationId: lookupMany
@@ -270,7 +278,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     InvalidPage:
-      description: Invalid limit or offset, or offset combined with after (invalid_query), or malformed after (invalid_ruc)
+      description: Invalid limit, offset or search, or offset combined with after (invalid_query), or malformed after (invalid_ruc)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -281,6 +289,17 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     NoData:
       description: No registry loaded yet (no_data)
+      headers:
+        Retry-After:
+          description: Seconds until the next attempt
+          schema: { type: integer, example: 120 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NoSearch:
+      description: |
+        No registry loaded yet (no_data), or search in a registry loaded by version 0.1.0,
+        until the next sync (search_unavailable)
       headers:
         Retry-After:
           description: Seconds until the next attempt
@@ -340,6 +359,7 @@ components:
             - method_not_allowed
             - internal_error
             - no_data
+            - search_unavailable
             - sync_running
             - sync_not_found
             - shutting_down
@@ -389,7 +409,7 @@ components:
           maxItems: 100
           items: { $ref: '#/components/schemas/Taxpayer' }
         count: { type: integer, minimum: 0, description: Number of items in this page }
-        total: { type: integer, minimum: 0, description: Number of taxpayers in the registry }
+        total: { type: integer, minimum: 0, description: Number of taxpayers in the registry, or of matches in all the pages of a search }
     Sync:
       type: object
       required: [status, started_at, finished_at, rows_loaded, rows_rejected, error, progress]

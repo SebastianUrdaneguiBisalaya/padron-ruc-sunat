@@ -180,11 +180,18 @@ test("list taxpayers in pages", async () => {
     expect(page.items[0]).not.toHaveProperty("extra");
     await client.listTaxpayers({ limit: 10, offset: 0 });
     await client.listTaxpayers({ after: "00123456789" });
+    await client.listTaxpayers({ search: "PEÑA & HIJOS" });
     const rejected: unknown = await client.listTaxpayers({ limit: 0 }).catch((e: unknown) => e);
     expect(rejected).toMatchObject({ status: 400, code: "invalid_query" });
     const malformed: unknown = await client.listTaxpayers({ after: "" }).catch((e: unknown) => e);
     expect(malformed).toBeInstanceOf(InvalidRUCError);
-    expect(queries).toEqual(["", "?limit=10&offset=0", "?after=00123456789", "?limit=0"]);
+    expect(queries).toEqual([
+      "",
+      "?limit=10&offset=0",
+      "?after=00123456789",
+      "?search=PE%C3%91A+%26+HIJOS",
+      "?limit=0",
+    ]);
     body = { items: [row], count: 2, total: 9 };
     const invalid: unknown = await client.listTaxpayers().catch((e: unknown) => e);
     expect(invalid).toMatchObject({ status: 200 });

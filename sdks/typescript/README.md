@@ -46,7 +46,7 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
 | `lookupMany(rucs)` | `read` | One result for each of up to 100 RUCs, in the same order |
-| `listTaxpayers({ limit, offset, after })` | `read` | A page of the registry, with its `items`, `count` and `total` |
+| `listTaxpayers({ limit, offset, after, search })` | `read` | A page of the registry, or of a search by name, with its `items`, `count` and `total` |
 | `latestSync()` | `read` | The state of the running or most recent sync |
 | `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
 | `startSync()` | `write` | The state of the sync that was started in the background |
@@ -77,7 +77,7 @@ for (const result of await client.lookupMany(["20131312955", "99999999999", "123
 }
 ```
 
-### List the registry
+### List and search the registry
 
 `listTaxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
 Use `offset` to jump to a page. To read the whole registry, pass in `after` the last RUC of the
@@ -91,6 +91,15 @@ while (page.count > 0) {
   page = await client.listTaxpayers({ limit: 100, after });
 }
 ```
+
+To find taxpayers by name, pass in `search` up to 10 words, in any order:
+
+```ts
+const { items, total } = await client.listTaxpayers({ search: "garcia lopez", limit: 20 });
+```
+
+The search ignores case, accents and punctuation. A word of three or more characters also
+matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
 ### Follow a sync
 

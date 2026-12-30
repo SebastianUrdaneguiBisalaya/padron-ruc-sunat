@@ -64,7 +64,7 @@ class TaxpayerPage(BaseModel):
     count: int = Field(ge=0)
     """Number of items in this page."""
     total: int = Field(ge=0)
-    """Number of taxpayers in the registry."""
+    """Number of taxpayers in the registry, or of matches in all the pages of a search."""
 
 
 def _lookup_path(ruc: str) -> str:
@@ -88,7 +88,7 @@ def _results(response: httpx.Response, rucs: Sequence[str]) -> list[LookupResult
     return results
 
 
-def _list_path(limit: int | None, offset: int | None, after: str | None) -> str:
+def _list_path(limit: int | None, offset: int | None, after: str | None, search: str | None) -> str:
     query: dict[str, int | str] = {}
     if limit is not None:
         query["limit"] = limit
@@ -97,6 +97,8 @@ def _list_path(limit: int | None, offset: int | None, after: str | None) -> str:
     if after is not None:
         _lookup_path(after)  # rejects a malformed RUC
         query["after"] = after
+    if search is not None:
+        query["search"] = search
     return "/v1/ruc" + ("?" + urlencode(query) if query else "")
 
 
@@ -357,15 +359,24 @@ class Client:
         return _results(response, rucs)
 
     def list_taxpayers(
-        self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
+        self,
+        *,
+        limit: int | None = None,
+        offset: int | None = None,
+        after: str | None = None,
+        search: str | None = None,
     ) -> TaxpayerPage:
         """Return a page of the registry in ascending RUC order.
 
         The limit goes from 1 to 100, and is 50 by default. A deep offset is slow: to read
         the whole registry, pass in after the last RUC of the previous page. Offset and
         after cannot be combined. Raises InvalidRUCError if after is malformed.
+
+        With search, return only the taxpayers whose name has all its words, in any order.
+        Case and accents do not matter. Three or more characters also match the start of a
+        word.
         """
-        response = self._request("GET", 200, _list_path(limit, offset, after))
+        response = self._request("GET", 200, _list_path(limit, offset, after, search))
         return _page(response)
 
     def start_sync(self) -> Sync:
@@ -519,15 +530,24 @@ class AsyncClient:
         return _results(response, rucs)
 
     async def list_taxpayers(
-        self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
+        self,
+        *,
+        limit: int | None = None,
+        offset: int | None = None,
+        after: str | None = None,
+        search: str | None = None,
     ) -> TaxpayerPage:
         """Return a page of the registry in ascending RUC order.
 
         The limit goes from 1 to 100, and is 50 by default. A deep offset is slow: to read
         the whole registry, pass in after the last RUC of the previous page. Offset and
         after cannot be combined. Raises InvalidRUCError if after is malformed.
+
+        With search, return only the taxpayers whose name has all its words, in any order.
+        Case and accents do not matter. Three or more characters also match the start of a
+        word.
         """
-        response = await self._request("GET", 200, _list_path(limit, offset, after))
+        response = await self._request("GET", 200, _list_path(limit, offset, after, search))
         return _page(response)
 
     async def start_sync(self) -> Sync:
