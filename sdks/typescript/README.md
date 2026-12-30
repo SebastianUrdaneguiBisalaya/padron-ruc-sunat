@@ -4,7 +4,7 @@ Typed client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisa
 a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
 identification number, in the registry published by SUNAT.
 
-- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Look up taxpayers, start and follow registry syncs, manage API keys, and see their usage.
 - Validated responses, typed errors, and automatic retries when they are safe.
 - ESM only, for Node.js 22 or later, Bun and Deno.
 
@@ -50,9 +50,11 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | `latestSync()` | `read` | The state of the running or most recent sync |
 | `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
 | `startSync()` | `write` | The state of the sync that was started in the background |
-| `createKey(name, scope)` | Owner key | The new key, with its `secret` |
+| `createKey(name, scope, { owner })` | Owner key | The new key, with its `secret` |
 | `listKeys()` | Owner key | The active keys, without their secrets |
 | `revokeKey(id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
+| `listUsage({ from, to, timezone, owner, limit, offset })` | Owner key | A page of the active and revoked keys with their usage |
+| `keyUsage(id, { from, to, timezone, interval })` | Owner key | The usage of a key by operation and by day or hour |
 
 The `write` scope includes `read`. The owner key is the `API_ADMIN_KEY` of the deployment,
 and can use every operation.
@@ -125,12 +127,31 @@ console.log(key.id, key.secret); // The secret cannot be retrieved again.
 await admin.revokeKey(key.id);
 ```
 
+### See the usage of the keys
+
+The `owner` is optional: it says who uses the key, to filter the usage. Leave it out for a key
+that several people share.
+
+```ts
+const key = await admin.createKey("billing", "read", { owner: "ana" });
+
+const range = { from: "2026-12-01", to: "2026-12-31", timezone: "America/Lima" };
+const page = await admin.listUsage({ ...range, owner: "ana" });
+for (const item of page.items) console.log(item.key.name, item.requests, item.errors);
+
+const usage = await admin.keyUsage(key.id, range);
+for (const point of usage.points) console.log(point.start, point.requests);
+```
+
+Both days are included, and the range has up to 12 months. By default it is the last 30 days
+in UTC. `interval: "hour"` returns a point for each hour, in up to 31 days.
+
 ## Errors
 
 | Error | Cause |
 | --- | --- |
 | `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
-| `NotFoundError` | The RUC is not in the registry, or no sync has run yet |
+| `NotFoundError` | The RUC or the key does not exist, or no sync has run yet |
 | `UnauthorizedError` | The key is missing, unknown or revoked |
 | `ForbiddenError` | The key does not have the required scope |
 | `APIError` | Any other unexpected response |

@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 
 import httpx
 import pytest
@@ -12,17 +12,21 @@ from peru_ruc_lookup import (
     Client,
     ForbiddenError,
     InvalidRUCError,
+    KeyUsageDetail,
     LookupResult,
     NetworkError,
     NotFoundError,
     Sync,
     Taxpayer,
     UnauthorizedError,
+    UsagePage,
 )
 
 
 def test_keys() -> None:
     key = {"id": "a" * 32, "scope": "read", "name": "demo"}
+    # As version 0.1.0 of the API answers.
+    missing = dict.fromkeys(["owner", "created_at", "last_used_at", "revoked_at"])
 
     def handle(req: httpx.Request) -> httpx.Response:
         assert req.headers["Authorization"] == "Bearer owner"
@@ -38,7 +42,7 @@ def test_keys() -> None:
         Client("owner", http_client=http) as client,
     ):
         assert client.create_key("demo", "read").secret == "once"
-        assert client.list_keys()[0].model_dump() == key
+        assert client.list_keys()[0].model_dump() == {**key, **missing}
         client.revoke_key(key["id"])
 
     async def run() -> None:
@@ -47,7 +51,7 @@ def test_keys() -> None:
             AsyncClient("owner", http_client=http) as client,
         ):
             assert (await client.create_key("demo", "read")).secret == "once"
-            assert (await client.list_keys())[0].model_dump() == key
+            assert (await client.list_keys())[0].model_dump() == {**key, **missing}
             await client.revoke_key(key["id"])
 
     asyncio.run(run())
@@ -552,3 +556,80 @@ def test_watch_timeout(asynchronous: bool, delays: list[float]) -> None:
         watch(handle, asynchronous=asynchronous)
     assert isinstance(exc.value.__cause__, httpx.ReadTimeout)
     assert len(delays) == 4
+
+
+def test_usage(asynchronous: bool) -> None:
+    key_id = "a" * 32
+    counts = {"requests": 2, "errors": 1, "rucs": 3, "average_latency_ms": 1.5}
+    empty = {"requests": 0, "errors": 0, "rucs": 0, "average_latency_ms": None}
+    key = {
+        "id": key_id,
+        "name": "demo",
+        "scope": "read",
+        "owner": "user-1",
+        "created_at": "2026-01-01T00:00:00Z",
+        "last_used_at": None,
+        "revoked_at": None,
+    }
+    requests: list[str] = []
+    count = 1
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        requests.append(req.url.raw_path.decode() + req.content.decode())
+        if req.method == "POST":
+            return httpx.Response(201, json={**key, "secret": "once"})
+        if req.url.path == "/v1/usage":
+            item = {"key": key, **counts}
+            return httpx.Response(200, json={"items": [item], "count": count, "total": 9})
+        if req.url.path != "/v1/usage/" + key_id:
+            return httpx.Response(404, json={"code": "key_not_found", "message": "No key."})
+        operations = [{"operation": "lookup", **counts}]
+        points = [{"start": "2026-01-01T00:00:00-05:00", **empty}]
+        return httpx.Response(
+            200, json={"key": key, **counts, "operations": operations, "points": points}
+        )
+
+    first, last = date(2026, 1, 1), date(2026, 1, 31)
+
+    async def run() -> tuple[str | None, UsagePage, KeyUsageDetail]:
+        if asynchronous:
+            async with AsyncClient(
+                "owner", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))
+            ) as sdk:
+                created = await sdk.create_key("demo", "read", owner="user-1")
+                page = await sdk.list_usage(
+                    from_=first, to=last, timezone="America/Lima", owner="user-1", limit=1, offset=0
+                )
+                return created.owner, page, await sdk.key_usage(key_id, interval="hour")
+        with Client(
+            "owner", http_client=httpx.Client(transport=httpx.MockTransport(handle))
+        ) as client:
+            created = client.create_key("demo", "read", owner="user-1")
+            page = client.list_usage(
+                from_=first, to=last, timezone="America/Lima", owner="user-1", limit=1, offset=0
+            )
+            return created.owner, page, client.key_usage(key_id, interval="hour")
+
+    owner, page, detail = asyncio.run(run())
+    assert owner == "user-1"
+    assert (page.count, page.total, page.items[0].rucs) == (1, 9, 3)
+    assert page.items[0].key.created_at == datetime(2026, 1, 1, tzinfo=timezone.utc)
+    assert (detail.requests, detail.key.id) == (2, key_id)
+    assert detail.operations[0].operation == "lookup"
+    assert detail.points[0].start == datetime(2026, 1, 1, 5, tzinfo=timezone.utc)
+    assert detail.points[0].average_latency_ms is None
+    assert requests[0].startswith("/v1/keys")
+    assert json.loads(requests[0].removeprefix("/v1/keys"))["owner"] == "user-1"
+    assert requests[1:] == [
+        "/v1/usage?from=2026-01-01&to=2026-01-31&timezone=America%2FLima&owner=user-1&limit=1&offset=0",
+        f"/v1/usage/{key_id}?interval=hour",
+    ]
+
+    count = 2
+    with Client("owner", http_client=httpx.Client(transport=httpx.MockTransport(handle))) as client:
+        with pytest.raises(NotFoundError):
+            client.key_usage("b" * 32)
+        with pytest.raises(APIError):
+            client.list_usage()
+        with pytest.raises(ValueError):
+            client.key_usage("../keys")

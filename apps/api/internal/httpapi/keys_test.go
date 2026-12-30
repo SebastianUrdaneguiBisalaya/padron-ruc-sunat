@@ -44,7 +44,7 @@ func TestKeyLifecycle(t *testing.T) {
 	for _, token := range []string{"", "unknown"} {
 		request("GET", endpoint, token, "", 401)
 	}
-	for _, body := range []string{"{", `{"name":"x","scope":"admin"}`, `{"name":" ","scope":"read"}`, `{"name":"x","scope":"write"} {}`} {
+	for _, body := range []string{"{", `{"name":"x","scope":"admin"}`, `{"name":" ","scope":"read"}`, `{"name":"x","scope":"write"} {}`, `{"name":"x","scope":"read","owner":" "}`, `{"name":"x","scope":"read","owner":"` + strings.Repeat("ñ", 101) + `"}`} {
 		request("POST", endpoint, owner, body, 400)
 	}
 	type issued struct {
@@ -65,12 +65,12 @@ func TestKeyLifecycle(t *testing.T) {
 		request("DELETE", endpoint+"/"+item.ID, item.Secret, "", 403)
 	}
 	list := request("GET", endpoint, owner, "", 200)
-	var entries []map[string]string
+	var entries []map[string]any
 	if json.Unmarshal(list, &entries) != nil || len(entries) != 2 {
 		t.Fatal("invalid list")
 	}
 	for i, item := range items {
-		if len(entries[i]) != 3 || entries[i]["id"] != item.ID || bytes.Contains(list, []byte(item.Secret)) {
+		if len(entries[i]) != 7 || entries[i]["id"] != item.ID || entries[i]["created_at"] == nil || entries[i]["owner"] != nil || entries[i]["revoked_at"] != nil || bytes.Contains(list, []byte(item.Secret)) {
 			t.Fatal("unexpected key metadata")
 		}
 	}

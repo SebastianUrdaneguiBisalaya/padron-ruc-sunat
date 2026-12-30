@@ -63,7 +63,7 @@ func TestLookup(t *testing.T) {
 	for _, scope := range []keys.Scope{keys.Read, keys.Write, keys.Admin} {
 		token := ownerKey
 		if scope != keys.Admin {
-			_, secret, err := store.Create(t.Context(), "test", scope)
+			_, secret, err := store.Create(t.Context(), "test", scope, "")
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -79,7 +79,7 @@ func TestLookup(t *testing.T) {
 
 func TestAPIErrors(t *testing.T) {
 	router, registry, store := setupRouter(t)
-	_, read, err := store.Create(t.Context(), "test", keys.Read)
+	_, read, err := store.Create(t.Context(), "test", keys.Read, "")
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { Client, APIError, InvalidRUCError, NetworkError } from "../src/index.ts";
+import { Client, APIError, InvalidRUCError, NetworkError, NotFoundError } from "../src/index.ts";
 
 test("manage keys and retry a throttled list", async () => {
   const key = { id: "a".repeat(32), scope: "write", name: "demo" } as const;
@@ -21,7 +21,9 @@ test("manage keys and retry a throttled list", async () => {
   try {
     const client = new Client("owner", { baseUrl: String(server.url) });
     expect((await client.createKey("demo", "write")).secret).toBe("once");
-    expect(await client.listKeys()).toEqual([key]);
+    // As version 0.1.0 of the API answers.
+    const missing = { owner: null, createdAt: null, lastUsedAt: null, revokedAt: null };
+    expect(await client.listKeys()).toEqual([{ ...key, ...missing }]);
     await client.revokeKey(key.id);
   } finally {
     await server.stop(true);
@@ -386,6 +388,97 @@ test("watch closes the connection when the caller stops", async () => {
     expect(error).toBe(controller.signal.reason);
     await bothCancelled.promise;
     expect(state.connections).toBe(2);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("usage of the keys", async () => {
+  const id = "a".repeat(32);
+  const key = {
+    id,
+    name: "demo",
+    scope: "read",
+    owner: "user-1",
+    created_at: "2026-01-01T00:00:00Z",
+    last_used_at: "2026-01-02T00:00:00Z",
+    revoked_at: null,
+  };
+  const counts = { requests: 2, errors: 1, rucs: 3, average_latency_ms: 1.5 };
+  const empty = { requests: 0, errors: 0, rucs: 0, average_latency_ms: null };
+  const requests: string[] = [];
+  let valid = true;
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      const { pathname, search } = new URL(req.url);
+      requests.push(pathname + search + (await req.text()));
+      if (req.method === "POST") return Response.json({ ...key, secret: "once" }, { status: 201 });
+      if (pathname === "/v1/usage")
+        return Response.json({ items: [{ key, ...counts }], count: valid ? 1 : 2, total: 9 });
+      if (pathname !== "/v1/usage/" + id)
+        return Response.json({ code: "key_not_found", message: "No key." }, { status: 404 });
+      return Response.json({
+        key,
+        ...counts,
+        operations: [{ operation: "lookup", ...counts }],
+        points: valid ? [{ start: "2026-01-01T00:00:00-05:00", ...empty }] : null,
+      });
+    },
+  });
+  try {
+    const client = new Client("owner", { baseUrl: String(server.url) });
+    const want = {
+      id,
+      name: "demo",
+      scope: "read",
+      owner: "user-1",
+      createdAt: new Date("2026-01-01T00:00:00Z"),
+      lastUsedAt: new Date("2026-01-02T00:00:00Z"),
+      revokedAt: null,
+    } as const;
+    const usage = { requests: 2, errors: 1, rucs: 3, averageLatencyMs: 1.5 };
+    expect(await client.createKey("demo", "read", { owner: "user-1" })).toEqual({
+      ...want,
+      secret: "once",
+    });
+    const page = await client.listUsage({
+      from: "2026-01-01",
+      to: "2026-01-31",
+      timezone: "America/Lima",
+      owner: "user-1",
+      limit: 1,
+      offset: 0,
+    });
+    expect(page).toEqual({ items: [{ key: want, ...usage }], count: 1, total: 9 });
+    const detail = await client.keyUsage(id, { interval: "hour" });
+    expect(detail).toEqual({
+      key: want,
+      ...usage,
+      operations: [{ operation: "lookup", ...usage }],
+      points: [
+        {
+          start: new Date("2026-01-01T05:00:00Z"),
+          requests: 0,
+          errors: 0,
+          rucs: 0,
+          averageLatencyMs: null,
+        },
+      ],
+    });
+    expect(requests).toEqual([
+      '/v1/keys{"name":"demo","scope":"read","owner":"user-1"}',
+      "/v1/usage?from=2026-01-01&to=2026-01-31&timezone=America%2FLima&owner=user-1&limit=1&offset=0",
+      "/v1/usage/" + id + "?interval=hour",
+    ]);
+    const missing: unknown = await client.keyUsage("b".repeat(32)).catch((err: unknown) => err);
+    expect(missing).toBeInstanceOf(NotFoundError);
+    valid = false;
+    for (const call of [client.listUsage(), client.keyUsage(id)]) {
+      // oxlint-disable-next-line no-await-in-loop
+      expect(await call.catch((err: unknown) => err)).toBeInstanceOf(APIError);
+    }
   } finally {
     await server.stop(true);
   }

@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
+	"time"
 
 	"github.com/go-playground/validator/v10"
 
@@ -19,15 +20,17 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /healthz", handleHealth)
 	a := api{store, registry, syncs, validator.New()}
-	mux.Handle("GET /v1/ruc", a.require(keys.Read, a.listTaxpayers))
-	mux.Handle("GET /v1/ruc/{ruc}", a.require(keys.Read, a.lookup))
-	mux.Handle("POST /v1/ruc/batch", a.require(keys.Read, a.lookupMany))
-	mux.Handle("POST /v1/syncs", a.require(keys.Write, a.startSync))
+	mux.Handle("GET /v1/ruc", a.count(keys.Read, "list", a.listTaxpayers))
+	mux.Handle("GET /v1/ruc/{ruc}", a.count(keys.Read, "lookup", a.lookup))
+	mux.Handle("POST /v1/ruc/batch", a.count(keys.Read, "lookup_many", a.lookupMany))
+	mux.Handle("POST /v1/syncs", a.count(keys.Write, "start_sync", a.startSync))
 	mux.Handle("GET /v1/syncs/latest", a.require(keys.Read, a.latestSync))
 	mux.Handle("GET /v1/syncs/latest/events", a.require(keys.Read, a.syncEvents))
 	mux.Handle("POST /v1/keys", a.require(keys.Admin, a.create))
 	mux.Handle("GET /v1/keys", a.require(keys.Admin, a.list))
 	mux.Handle("DELETE /v1/keys/{id}", a.require(keys.Admin, a.revoke))
+	mux.Handle("GET /v1/usage", a.require(keys.Admin, a.listUsage))
+	mux.Handle("GET /v1/usage/{id}", a.require(keys.Admin, a.keyUsage))
 	mux.HandleFunc("/healthz", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/ruc", methodNotAllowed("GET, HEAD"))
 	// "batch" also matches {ruc}, so its other methods need their own answer.
@@ -44,6 +47,8 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.HandleFunc("/v1/syncs/latest/events", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/keys", methodNotAllowed("GET, HEAD, POST"))
 	mux.HandleFunc("/v1/keys/{id}", methodNotAllowed("DELETE"))
+	mux.HandleFunc("/v1/usage", methodNotAllowed("GET, HEAD"))
+	mux.HandleFunc("/v1/usage/{id}", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/", func(w http.ResponseWriter, _ *http.Request) {
 		writeError(w, http.StatusNotFound, "route_not_found", "Route not found.")
 	})
@@ -58,15 +63,23 @@ type api struct {
 }
 
 func (a api) require(required keys.Scope, next http.HandlerFunc) http.HandlerFunc {
+	return a.count(required, "", next)
+}
+
+// count is like require, and also records the usage of the key under the name of the
+// operation. Reading the state of a sync is not usage: the MCP server does it to check
+// a key, and dashboards do it all the time.
+func (a api) count(required keys.Scope, operation string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		headers := r.Header.Values("Authorization")
+		var id string
 		var scope keys.Scope
 		if len(headers) == 1 {
 			scheme, token, ok := strings.Cut(headers[0], " ")
 			if ok && strings.EqualFold(scheme, "Bearer") && token != "" {
 				var err error
-				scope, err = a.store.Authenticate(r.Context(), token)
+				id, scope, err = a.store.Authenticate(r.Context(), token)
 				if err != nil {
 					internalError(w, r, err)
 					return
@@ -78,54 +91,18 @@ func (a api) require(required keys.Scope, next http.HandlerFunc) http.HandlerFun
 			writeError(w, http.StatusUnauthorized, "unauthorized", "A valid API key is required.")
 			return
 		}
+		if id != "" && operation != "" {
+			m := &meter{ResponseWriter: w, operation: operation}
+			w = m
+			start := time.Now()
+			defer func() { a.store.Record(id, m.operation, m.failed(), m.rucs, time.Since(start)) }()
+		}
 		if !scope.Allows(required) {
 			writeError(w, http.StatusForbidden, "forbidden", "Insufficient API key scope.")
 			return
 		}
 		next(w, r)
 	}
-}
-
-func (a api) create(w http.ResponseWriter, r *http.Request) {
-	var input struct {
-		Name  string     `json:"name" validate:"required"`
-		Scope keys.Scope `json:"scope" validate:"oneof=read write"`
-	}
-	if !readJSON(w, r, &input) {
-		writeError(w, http.StatusBadRequest, "invalid_body", "Expected a JSON object with name and scope.")
-		return
-	}
-	input.Name = strings.TrimSpace(input.Name)
-	if a.validate.Struct(input) != nil {
-		writeError(w, http.StatusBadRequest, "invalid_key", "Provide a nonblank name and a read or write scope.")
-		return
-	}
-	key, secret, err := a.store.Create(r.Context(), input.Name, input.Scope)
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusCreated, struct {
-		keys.Key
-		Secret string `json:"secret"`
-	}{key, secret})
-}
-
-func (a api) list(w http.ResponseWriter, r *http.Request) {
-	items, err := a.store.List(r.Context())
-	if err != nil {
-		internalError(w, r, err)
-		return
-	}
-	writeJSON(w, http.StatusOK, items)
-}
-
-func (a api) revoke(w http.ResponseWriter, r *http.Request) {
-	if err := a.store.Revoke(r.Context(), r.PathValue("id")); err != nil {
-		internalError(w, r, err)
-		return
-	}
-	w.WriteHeader(http.StatusNoContent)
 }
 
 func handleHealth(w http.ResponseWriter, _ *http.Request) {

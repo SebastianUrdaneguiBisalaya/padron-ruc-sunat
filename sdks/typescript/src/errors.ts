@@ -27,7 +27,7 @@ export class ForbiddenError extends APIError {
 }
 
 /**
- * The RUC is not in the registry, or no sync has run yet (HTTP 404). Any other 404,
+ * The RUC or the API key does not exist, or no sync has run yet (HTTP 404). Any other 404,
  * for example because of a wrong base URL, is a plain APIError.
  */
 export class NotFoundError extends APIError {
@@ -47,6 +47,7 @@ export class NetworkError extends Error {
   override name = "NetworkError";
 }
 
+const missing = new Set(["ruc_not_found", "sync_not_found", "key_not_found"]);
 const bodySchema = z.object({ code: z.string().min(1), message: z.string().min(1) });
 
 /** Turns an unexpected answer into an error. A proxy may have sent it, not the API. */
@@ -60,8 +61,7 @@ export async function responseError(res: Response): Promise<APIError | InvalidRU
   let type = APIError;
   if (res.status === 401) type = UnauthorizedError;
   if (res.status === 403) type = ForbiddenError;
-  if (res.status === 404 && (code === "ruc_not_found" || code === "sync_not_found"))
-    type = NotFoundError;
+  if (res.status === 404 && code !== null && missing.has(code)) type = NotFoundError;
   return new type(res.status, code, body?.message);
 }
 

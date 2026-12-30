@@ -70,6 +70,7 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 		writeError(w, http.StatusBadRequest, "invalid_ruc", "RUC must contain exactly 11 ASCII digits.")
 		return
 	}
+	meterOf(w).rucs = 1
 	row, err := a.registry.Lookup(r.Context(), ruc)
 	if err != nil {
 		registryError(w, r, err)
@@ -103,6 +104,7 @@ func (a api) lookupMany(w http.ResponseWriter, r *http.Request) {
 			valid = append(valid, *ruc)
 		}
 	}
+	meterOf(w).rucs = len(valid)
 	rows, err := a.registry.LookupMany(r.Context(), valid)
 	if err != nil {
 		registryError(w, r, err)
@@ -139,6 +141,9 @@ func (a api) listTaxpayers(w http.ResponseWriter, r *http.Request) {
 	if query.Has("search") && (len(query["search"]) != 1 || search == "" || utf8.RuneCountInString(search) > maxSearch) {
 		invalidSearch(w)
 		return
+	}
+	if search != "" {
+		meterOf(w).operation = "search"
 	}
 	page, err := a.registry.List(r.Context(), storage.Query{Limit: limit, Offset: offset, After: query.Get("after"), Search: search})
 	if errors.Is(err, storage.ErrInvalidSearch) {

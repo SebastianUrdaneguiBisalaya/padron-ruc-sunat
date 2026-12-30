@@ -4,7 +4,7 @@ Typed client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisa
 a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
 identification number, in the registry published by SUNAT.
 
-- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Look up taxpayers, start and follow registry syncs, manage API keys, and see their usage.
 - Synchronous and `asyncio` clients with the same operations.
 - Validated responses, typed errors, and automatic retries when they are safe.
 - Fully typed, for Python 3.10 or later.
@@ -65,9 +65,11 @@ Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when
 | `latest_sync()` | `read` | The state of the running or most recent sync |
 | `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
 | `start_sync()` | `write` | The state of the sync that was started in the background |
-| `create_key(name, scope)` | Owner key | The new key, with its `secret` |
+| `create_key(name, scope, owner)` | Owner key | The new key, with its `secret` |
 | `list_keys()` | Owner key | The active keys, without their secrets |
 | `revoke_key(key_id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
+| `list_usage(from_, to, timezone, owner, limit, offset)` | Owner key | A page of the active and revoked keys with their usage. Pass the arguments by name. |
+| `key_usage(key_id, from_, to, timezone, interval)` | Owner key | The usage of a key by operation and by day or hour |
 
 The `write` scope includes `read`. The owner key is the `API_ADMIN_KEY` of the deployment,
 and can use every operation.
@@ -143,12 +145,36 @@ with Client(os.environ["API_ADMIN_KEY"]) as admin:
     admin.revoke_key(key.id)
 ```
 
+### See the usage of the keys
+
+The `owner` is optional: it says who uses the key, to filter the usage. Leave it out for a key
+that several people share.
+
+```python
+from datetime import date
+
+with Client(os.environ["API_ADMIN_KEY"]) as admin:
+    key = admin.create_key("billing", "read", owner="ana")
+
+    first, last = date(2026, 12, 1), date(2026, 12, 31)
+    page = admin.list_usage(from_=first, to=last, timezone="America/Lima", owner="ana")
+    for item in page.items:
+        print(item.key.name, item.requests, item.errors)
+
+    usage = admin.key_usage(key.id, from_=first, to=last, timezone="America/Lima")
+    for point in usage.points:
+        print(point.start, point.requests)
+```
+
+Both days are included, and the range has up to 12 months. By default it is the last 30 days
+in UTC. `interval="hour"` returns a point for each hour, in up to 31 days.
+
 ## Errors
 
 | Error | Cause |
 | --- | --- |
 | `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
-| `NotFoundError` | The RUC is not in the registry, or no sync has run yet |
+| `NotFoundError` | The RUC or the key does not exist, or no sync has run yet |
 | `UnauthorizedError` | The key is missing, unknown or revoked |
 | `ForbiddenError` | The key does not have the required scope |
 | `APIError` | Any other unexpected response |

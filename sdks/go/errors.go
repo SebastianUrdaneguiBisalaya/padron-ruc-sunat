@@ -14,8 +14,8 @@ var (
 	ErrUnauthorized = errors.New("unauthorized")
 	// ErrForbidden matches HTTP 403 responses.
 	ErrForbidden = errors.New("forbidden")
-	// ErrNotFound matches a missing taxpayer or sync.
-	ErrNotFound = errors.New("taxpayer or sync not found")
+	// ErrNotFound matches a missing taxpayer, key or sync.
+	ErrNotFound = errors.New("taxpayer, key or sync not found")
 	// ErrInvalidRUC matches local validation failures and invalid_ruc responses.
 	ErrInvalidRUC = errors.New("invalid RUC")
 )
@@ -46,7 +46,7 @@ func (e *APIError) Is(target error) bool {
 	case ErrForbidden:
 		return e.Status == 403
 	case ErrNotFound:
-		return e.Status == 404 && (e.Code == "ruc_not_found" || e.Code == "sync_not_found")
+		return e.Status == 404 && (e.Code == "ruc_not_found" || e.Code == "sync_not_found" || e.Code == "key_not_found")
 	case ErrInvalidRUC:
 		return e.Status == 400 && e.Code == "invalid_ruc"
 	}
