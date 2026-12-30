@@ -1,6 +1,7 @@
 "use client";
 
 import type { Member } from "@peru-ruc-lookup/auth";
+import { can } from "@peru-ruc-lookup/auth/roles";
 import { shellTexts } from "@peru-ruc-lookup/i18n/web/shell";
 import {
   Sidebar,
@@ -28,6 +29,7 @@ export function AppSidebar({ member }: { member: Member }) {
   const texts = shellTexts[lang];
   const pathname = usePathname();
   const { setOpenMobile } = useSidebar();
+  const visible = sections.filter(({ permission }) => can(member.role, permission));
   return (
     <Sidebar>
       <SidebarHeader className="h-14 flex-row items-center gap-2.5 px-4">
@@ -38,7 +40,7 @@ export function AppSidebar({ member }: { member: Member }) {
         <SidebarGroup>
           <nav aria-label={texts.menu}>
             <SidebarMenu>
-              {sections.map(({ path, name, icon: Icon }) => (
+              {visible.map(({ path, name, icon: Icon }) => (
                 <SidebarMenuItem key={path}>
                   <SidebarMenuButton
                     isActive={pathname === path}

@@ -1,4 +1,17 @@
-import { House } from "lucide-react";
+import type { Permission } from "@peru-ruc-lookup/auth/roles";
+import { House, Users } from "lucide-react";
+import type { LucideIcon } from "lucide-react";
+
+interface Section {
+  path: string;
+  name: "home" | "team";
+  icon: LucideIcon;
+  /** What a member needs to see it. The page checks it again on the server. */
+  permission: Permission;
+}
 
 /** The pages of the menu, in order. Each one has its name in the texts of the shell. */
-export const sections = [{ path: "/", name: "home", icon: House }] as const;
+export const sections: Section[] = [
+  { path: "/", name: "home", icon: House, permission: "platform:use" },
+  { path: "/team", name: "team", icon: Users, permission: "team:manage" },
+];
