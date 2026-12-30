@@ -15,15 +15,28 @@
   "workspaces": {
     "packages": [
       "apps/mcp",
+      "apps/www",
       "sdks/typescript"
     ],
     "catalog": {
       "@modelcontextprotocol/client": "2.6.0",
       "@modelcontextprotocol/server": "2.6.0",
+      "@ridemountainpig/svgl-react": "1.0.20",
+      "@tailwindcss/turbopack": "4.3.5",
       "@types/bun": "1.5.0",
+      "@types/node": "24.19.5",
+      "@types/react": "19.3.4",
+      "@types/react-dom": "19.3.0",
+      "gsap": "3.15.1",
       "husky": "9.1.7",
+      "lucide-react": "1.96.0",
+      "next": "16.5.3",
       "oxfmt": "0.85.0",
       "oxlint": "1.100.0",
+      "react": "19.3.1",
+      "react-dom": "19.3.1",
+      "shiki": "4.8.3",
+      "tailwindcss": "4.3.5",
       "typescript": "7.1.2",
       "zod": "4.6.7"
     }

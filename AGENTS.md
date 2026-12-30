@@ -27,6 +27,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 | `apps/api/cmd/bench` | Go entry point of `make bench` |
 | `apps/api/internal` | Go packages: `config`, `download`, `padron` (parser), `storage`, `sync`, `keys`, `httpapi` and `benchmark` |
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
+| `apps/www` | Landing page (Next.js, Tailwind CSS), in English and Spanish |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
 | `openapi.yaml` | API contract |
 | `Dockerfile`, `docker-compose.yml` | Images of the API and the MCP server, and their deployment |
@@ -149,6 +150,14 @@ Go:
 - Package `peruruc`. `NewClient` takes functional options; methods take a context first.
 - Errors work with `errors.Is` and `errors.As`. The client is safe for concurrent use.
 - Exported identifiers have doc comments. Prefer zero dependencies.
+
+## Landing page
+
+- `src/features` has one folder per section of the page, with its component and its texts in `content.ts`. `src/app/[lang]/page.tsx` only joins them, and `src/shared` holds what several sections use.
+- Every text exists in English (default) and Spanish. The language comes from the query string, `/?lang=en` or `/?lang=es`; `next.config.ts` rewrites it to a static page per language.
+- Links to other sites use `ExternalLink`, which opens a new tab.
+- Black, white and greys only. The exceptions are the logos and the syntax colours of the code.
+- Sections are server components. Only what moves or reacts is a client component, and motion respects `prefers-reduced-motion`.
 
 ## Testing
 

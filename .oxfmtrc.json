@@ -20,6 +20,8 @@
   "ignorePatterns": [
     "**/*.{json,jsonc,json5,md,mdx,css,html,toml,yml,yaml}",
     "**/dist/**",
+    "**/.next/**",
+    "**/next-env.d.ts",
     ".agents/**",
     ".claude/**"
   ]

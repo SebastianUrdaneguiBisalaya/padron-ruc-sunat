@@ -1,6 +1,15 @@
 {
   "$schema": "./node_modules/oxlint/configuration_schema.json",
-  "plugins": ["typescript", "import", "unicorn", "oxc", "promise"],
+  "plugins": [
+    "typescript",
+    "import",
+    "unicorn",
+    "oxc",
+    "promise",
+    "react",
+    "jsx-a11y",
+    "nextjs"
+  ],
   "categories": {
     "correctness": "error",
     "suspicious": "error",
@@ -19,7 +28,11 @@
     "typescript/consistent-type-imports": "error",
     "import/no-cycle": "error",
     "import/no-duplicates": "error",
-    "import/no-unassigned-import": "off"
+    "import/no-unassigned-import": "off",
+    // A chart or a diagram made of HTML is an image for screen readers.
+    "jsx-a11y/prefer-tag-over-role": "off",
+    // Next.js uses the automatic JSX runtime.
+    "react/react-in-jsx-scope": "off"
   },
-  "ignorePatterns": ["**/dist/**", ".agents/**", ".claude/**"]
+  "ignorePatterns": ["**/dist/**", "**/.next/**", "**/next-env.d.ts", ".agents/**", ".claude/**"]
 }
