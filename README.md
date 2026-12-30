@@ -130,6 +130,7 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | --- | --- | --- |
 | `GET /healthz` | Public | Check that the API is running |
 | `GET /v1/ruc/{ruc}` | `read` | Look up a taxpayer |
+| `GET /v1/ruc` | `read` | List the registry in pages |
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
 | `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
@@ -172,6 +173,24 @@ an invented taxpayer:
 - `ubigeo` is the code of the district: two digits for the region, two for the province and
   two for the district.
 
+### List the registry
+
+`GET /v1/ruc` returns taxpayers in ascending RUC order, with the number of items in the page
+and in the whole registry:
+
+```json
+{"items": [{"ruc": "00123456789", "name": "CAFÉ PEÑA & LUNA", "...": "..."}], "count": 1, "total": 1}
+```
+
+| Parameter | Default | Description |
+| --- | --- | --- |
+| `limit` | `50` | Items per page, from 1 to 100 |
+| `offset` | `0` | Taxpayers to skip |
+| `after` | None | Return only the RUCs greater than this one. It cannot be combined with `offset`. |
+
+Use `offset` to jump to a page. To read the whole registry, send in `after` the last RUC of
+the previous page until a page is empty: a deep `offset` is much slower.
+
 ### Handle errors
 
 Errors have a stable `code` for programs and a `message` for people, which may change:
@@ -183,6 +202,7 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_ruc` | The RUC does not have exactly 11 digits |
+| 400 | `invalid_query` | `limit` or `offset` is not valid, or `offset` was sent with `after` |
 | 401 | `unauthorized` | The key is missing, unknown or revoked |
 | 403 | `forbidden` | The key does not have the required scope |
 | 404 | `ruc_not_found` | The RUC is not in the registry |

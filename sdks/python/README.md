@@ -60,6 +60,7 @@ Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when
 | Method | Scope | Result |
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
+| `list_taxpayers(limit, offset, after)` | `read` | A page of the registry, with its `items`, `count` and `total`. Pass the arguments by name. |
 | `latest_sync()` | `read` | The state of the running or most recent sync |
 | `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
 | `start_sync()` | `write` | The state of the sync that was started in the background |
@@ -79,6 +80,20 @@ value. The other fields are `None` when the registry has none: `condition`, `ubi
 
 Results are [Pydantic](https://docs.pydantic.dev) models: `taxpayer.model_dump()` returns a
 dictionary. Pass the RUC as a string to keep its leading zeros.
+
+### List the registry
+
+`list_taxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
+Use `offset` to jump to a page. To read the whole registry, pass in `after` the last RUC of the
+previous page, because a deep offset is slow:
+
+```python
+page = client.list_taxpayers(limit=100)
+while page.items:
+    for taxpayer in page.items:
+        print(taxpayer.ruc, taxpayer.name)
+    page = client.list_taxpayers(limit=100, after=page.items[-1].ruc)
+```
 
 ### Follow a sync
 

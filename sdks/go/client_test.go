@@ -101,6 +101,47 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestListTaxpayers(t *testing.T) {
+	const row = `{"ruc":"00123456789","name":"Demo","status":"ACTIVO","condition":null,"ubigeo":null,"street_type":null,"street_name":null,"zone_code":null,"zone_type":null,"number":null,"interior":null,"lot":null,"apartment":null,"block":null,"kilometer":null,"extra":true}`
+	for _, tt := range []struct {
+		name, query, body string
+		opts              ListOptions
+		status            int
+	}{
+		{"first page", "", `{"items":[` + row + `],"count":1,"total":9,"extra":1}`, ListOptions{}, 200},
+		{"offset", "limit=1&offset=8", `{"items":[` + row + `],"count":1,"total":9}`, ListOptions{Limit: 1, Offset: 8}, 200},
+		{"cursor", "after=00123456788", `{"items":[` + row + `],"count":1,"total":9}`, ListOptions{After: "00123456788"}, 200},
+		{"rejected", "limit=-1", `{"code":"invalid_query","message":"Invalid."}`, ListOptions{Limit: -1}, 400},
+		{"wrong count", "", `{"items":[` + row + `],"count":2,"total":9}`, ListOptions{}, 0},
+		{"missing total", "", `{"items":[],"count":0}`, ListOptions{}, 0},
+		{"missing field", "", `{"items":[{"ruc":"00123456789","name":"Demo","status":"ACTIVO"}],"count":1,"total":9}`, ListOptions{}, 0},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != "GET" || r.URL.Path != "/v1/ruc" || r.URL.RawQuery != tt.query {
+					t.Errorf("incorrect request: %s %s", r.Method, r.URL)
+				}
+				w.WriteHeader(max(tt.status, 200))
+				io.WriteString(w, tt.body)
+			}))
+			defer server.Close()
+			page, err := NewClient("reader", WithBaseURL(server.URL)).ListTaxpayers(t.Context(), tt.opts)
+			if tt.status != 200 {
+				if !errors.Is(err, &APIError{Status: max(tt.status, 200)}) {
+					t.Errorf("error = %v", err)
+				}
+				return
+			}
+			if err != nil || page.Count != 1 || page.Total != 9 || len(page.Items) != 1 || page.Items[0].RUC != "00123456789" {
+				t.Errorf("page = %+v, %v", page, err)
+			}
+		})
+	}
+	if _, err := NewClient("reader").ListTaxpayers(t.Context(), ListOptions{After: "123"}); !errors.Is(err, ErrInvalidRUC) {
+		t.Errorf("malformed after: %v", err)
+	}
+}
+
 func TestSyncs(t *testing.T) {
 	const running = `{"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"progress":null,"extra":1}`
 	const failed = `{"status":"failed","started_at":"2026-12-28T11:00:00Z","finished_at":"2026-12-28T11:05:00Z","rows_loaded":0,"rows_rejected":2,"error":"network down","progress":null}`

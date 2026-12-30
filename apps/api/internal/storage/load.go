@@ -46,38 +46,39 @@ func (s *Store) Load(ctx context.Context, source func(func(padron.Taxpayer) erro
 			err = errors.Join(err, s.discard())
 		}
 	}()
-	if err := build(ctx, s.staging(), source); err != nil {
+	total, err := build(ctx, s.staging(), source)
+	if err != nil {
 		return fmt.Errorf("build padrón: %w", err)
 	}
-	return s.publish(ctx)
+	return s.publish(ctx, total)
 }
 
-func build(ctx context.Context, path string, source func(func(padron.Taxpayer) error) error) (err error) {
+// build returns how many taxpayers the new file has.
+func build(ctx context.Context, path string, source func(func(padron.Taxpayer) error) error) (rows int, err error) {
 	// A fresh file uses SQLite's DELETE journal. FULL syncs the database
 	// before each commit, including the final index. Close before renaming.
 	db, err := sql.Open("sqlite", uri(path)+"?_pragma=synchronous(FULL)&_pragma=temp_store(FILE)")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer func() { err = errors.Join(err, db.Close()) }()
 	db.SetMaxOpenConns(1)
 	conn, err := db.Conn(ctx)
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer conn.Close()
 	if _, err := conn.ExecContext(ctx, schema); err != nil {
-		return err
+		return 0, err
 	}
 	stmt, err := conn.PrepareContext(ctx, "INSERT INTO taxpayers ("+columns+") VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)")
 	if err != nil {
-		return err
+		return 0, err
 	}
 	defer stmt.Close()
 
 	// Keep one prepared insert across transaction boundaries. Closing the
 	// dedicated connection rolls back any unfinished batch on failure.
-	rows := 0
 	err = source(func(t padron.Taxpayer) error {
 		if rows%batchSize == 0 {
 			if _, err := conn.ExecContext(ctx, "BEGIN"); err != nil {
@@ -96,24 +97,28 @@ func build(ctx context.Context, path string, source func(func(padron.Taxpayer) e
 		return nil
 	})
 	if err != nil {
-		return err
+		return 0, err
 	}
 	if err := ctx.Err(); err != nil {
-		return err
+		return 0, err
 	}
 	if rows == 0 {
-		return errors.New("empty padrón")
+		return 0, errors.New("empty padrón")
 	}
 	if rows%batchSize != 0 {
 		if _, err := conn.ExecContext(ctx, "COMMIT"); err != nil {
-			return err
+			return 0, err
 		}
 	}
-	_, err = conn.ExecContext(ctx, "CREATE UNIQUE INDEX taxpayers_ruc ON taxpayers(ruc)")
-	return err
+	if _, err := conn.ExecContext(ctx, "CREATE UNIQUE INDEX taxpayers_ruc ON taxpayers(ruc)"); err != nil {
+		return 0, err
+	}
+	// Counting millions of rows is slow, so the file carries its own total.
+	_, err = conn.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", rows))
+	return rows, err
 }
 
-func (s *Store) publish(ctx context.Context) error {
+func (s *Store) publish(ctx context.Context, total int) error {
 	dir, err := os.Open(filepath.Dir(s.path))
 	if err != nil {
 		return err
@@ -139,7 +144,7 @@ func (s *Store) publish(ctx context.Context) error {
 		return fmt.Errorf("publish padrón: %w", err)
 	}
 	old := s.live
-	s.live = next
+	s.live, s.total = next, total
 	s.mu.Unlock()
 	if old != nil {
 		err = old.Close()

@@ -1,6 +1,6 @@
 import { test, expect } from "bun:test";
 
-import { Client, APIError, NetworkError } from "../src/index.ts";
+import { Client, APIError, InvalidRUCError, NetworkError } from "../src/index.ts";
 
 test("manage keys and retry a throttled list", async () => {
   const key = { id: "a".repeat(32), scope: "write", name: "demo" } as const;
@@ -91,6 +91,59 @@ test("lookup maps nullable fields and preserves API errors", async () => {
     const error: unknown = await client.lookup("99999999999").catch((err: unknown) => err);
     expect(error).toBeInstanceOf(APIError);
     if (error instanceof APIError) expect(error.status).toBe(404);
+  } finally {
+    await server.stop(true);
+  }
+});
+
+test("list taxpayers in pages", async () => {
+  const row = {
+    ruc: "00123456789",
+    name: "Demo",
+    status: "ACTIVO",
+    condition: null,
+    ubigeo: null,
+    street_type: "AV.",
+    street_name: null,
+    zone_code: null,
+    zone_type: null,
+    number: null,
+    interior: null,
+    lot: null,
+    apartment: null,
+    block: null,
+    kilometer: null,
+  };
+  const queries: string[] = [];
+  let body: unknown = { items: [{ ...row, extra: true }], count: 1, total: 9, extra: true };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname !== "/v1/ruc") return new Response(null, { status: 404 });
+      queries.push(url.search);
+      if (url.searchParams.get("limit") === "0")
+        return Response.json({ code: "invalid_query", message: "Invalid." }, { status: 400 });
+      return Response.json(body);
+    },
+  });
+  try {
+    const client = new Client("reader", { baseUrl: String(server.url) });
+    const page = await client.listTaxpayers();
+    expect(page).toMatchObject({ count: 1, total: 9 });
+    expect(page.items[0]).toMatchObject({ ruc: "00123456789", streetType: "AV." });
+    expect(page.items[0]).not.toHaveProperty("extra");
+    await client.listTaxpayers({ limit: 10, offset: 0 });
+    await client.listTaxpayers({ after: "00123456789" });
+    const rejected: unknown = await client.listTaxpayers({ limit: 0 }).catch((e: unknown) => e);
+    expect(rejected).toMatchObject({ status: 400, code: "invalid_query" });
+    const malformed: unknown = await client.listTaxpayers({ after: "" }).catch((e: unknown) => e);
+    expect(malformed).toBeInstanceOf(InvalidRUCError);
+    expect(queries).toEqual(["", "?limit=10&offset=0", "?after=00123456789", "?limit=0"]);
+    body = { items: [row], count: 2, total: 9 };
+    const invalid: unknown = await client.listTaxpayers().catch((e: unknown) => e);
+    expect(invalid).toMatchObject({ status: 200 });
   } finally {
     await server.stop(true);
   }

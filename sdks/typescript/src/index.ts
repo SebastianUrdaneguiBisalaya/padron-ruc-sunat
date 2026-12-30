@@ -13,10 +13,12 @@ export type {
   ClientOptions,
   Key,
   CreatedKey,
+  ListTaxpayersOptions,
   Scope,
   Sync,
   SyncProgress,
   SyncStage,
   SyncStatus,
   Taxpayer,
+  TaxpayerPage,
 } from "./client.ts";

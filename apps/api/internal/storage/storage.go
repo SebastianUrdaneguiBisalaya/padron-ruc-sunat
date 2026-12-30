@@ -29,6 +29,7 @@ type Store struct {
 	writer sync.Mutex
 	mu     sync.RWMutex
 	live   *sql.DB
+	total  int // taxpayers in live
 	closed bool
 }
 
@@ -58,6 +59,9 @@ func Open(ctx context.Context, path string) (*Store, error) {
 	if err == nil {
 		// Require the final index before accepting an existing database.
 		_, err = s.live.ExecContext(ctx, "SELECT "+columns+" FROM taxpayers INDEXED BY taxpayers_ruc LIMIT 0")
+	}
+	if err == nil {
+		s.total, err = count(ctx, s.live)
 	}
 	if err != nil {
 		s.Close()
@@ -123,6 +127,15 @@ func reader(path string) (*sql.DB, error) {
 	return sql.Open("sqlite", uri(path)+"?mode=ro&immutable=1")
 }
 
+// count reads the total saved by the load. Files loaded by version 0.1.0 have none.
+func count(ctx context.Context, db *sql.DB) (total int, err error) {
+	err = db.QueryRowContext(ctx, "PRAGMA user_version").Scan(&total)
+	if err == nil && total == 0 {
+		err = db.QueryRowContext(ctx, "SELECT count(*) FROM taxpayers").Scan(&total)
+	}
+	return total, err
+}
+
 // Close waits for the current load and lookups to finish.
 func (s *Store) Close() error {
 	s.writer.Lock()
@@ -154,19 +167,10 @@ func (s *Store) HasData() bool {
 func (s *Store) Lookup(ctx context.Context, ruc string) (padron.Taxpayer, error) {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	var t padron.Taxpayer
-	if s.closed {
-		return t, os.ErrClosed
+	if err := s.ready(ctx); err != nil {
+		return padron.Taxpayer{}, err
 	}
-	if err := ctx.Err(); err != nil {
-		return t, err
-	}
-	if s.live == nil {
-		return t, ErrNoData
-	}
-	err := s.live.QueryRowContext(ctx, "SELECT "+columns+" FROM taxpayers WHERE ruc = ?", ruc).Scan(
-		&t.RUC, &t.Name, &t.Status, &t.Condition, &t.Ubigeo, &t.StreetType, &t.StreetName,
-		&t.ZoneCode, &t.ZoneType, &t.Number, &t.Interior, &t.Lot, &t.Apartment, &t.Block, &t.Kilometer)
+	t, err := scan(s.live.QueryRowContext(ctx, "SELECT "+columns+" FROM taxpayers WHERE ruc = ?", ruc))
 	if errors.Is(err, sql.ErrNoRows) {
 		return t, ErrNotFound
 	}
@@ -174,4 +178,24 @@ func (s *Store) Lookup(ctx context.Context, ruc string) (padron.Taxpayer, error)
 		return t, fmt.Errorf("lookup taxpayer: %w", err)
 	}
 	return t, nil
+}
+
+// ready reports why there is no registry to read. The caller holds mu.
+func (s *Store) ready(ctx context.Context) error {
+	if s.closed {
+		return os.ErrClosed
+	}
+	if err := ctx.Err(); err != nil {
+		return err
+	}
+	if s.live == nil {
+		return ErrNoData
+	}
+	return nil
+}
+
+func scan(row interface{ Scan(...any) error }) (t padron.Taxpayer, err error) {
+	err = row.Scan(&t.RUC, &t.Name, &t.Status, &t.Condition, &t.Ubigeo, &t.StreetType, &t.StreetName,
+		&t.ZoneCode, &t.ZoneType, &t.Number, &t.Interior, &t.Lot, &t.Apartment, &t.Block, &t.Kilometer)
+	return t, err
 }

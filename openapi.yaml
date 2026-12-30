@@ -24,6 +24,40 @@ paths:
                 required: [status]
                 properties:
                   status: { const: ok }
+  /v1/ruc:
+    get:
+      operationId: listTaxpayers
+      summary: List the registry in ascending RUC order, with read, write or admin scope
+      description: |
+        Use offset to jump to a page. It walks every skipped row, so a deep one is slow.
+        To read the whole registry, send in after the last RUC of the previous page: it
+        is always fast, and a sync between two requests does not repeat or skip rows
+        that are in both versions of the registry.
+      security:
+        - bearer: [read]
+      parameters:
+        - in: query
+          name: limit
+          description: Maximum number of items in the page
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          description: Taxpayers to skip. It cannot be combined with after.
+          schema: { type: integer, minimum: 0, default: 0 }
+        - in: query
+          name: after
+          description: Return only greater RUCs. The RUC itself may be missing from the registry.
+          schema: { $ref: '#/components/schemas/RUC' }
+      responses:
+        '200':
+          description: A page, which is empty after the end of the registry
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/TaxpayerPage' }
+        '400': { $ref: '#/components/responses/InvalidPage' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/NoData' }
   /v1/ruc/{ruc}:
     get:
       operationId: lookup
@@ -190,6 +224,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    InvalidPage:
+      description: Invalid limit or offset, or offset combined with after (invalid_query), or malformed after (invalid_ruc)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     MissingRUC:
       description: No matching taxpayer (ruc_not_found)
       content:
@@ -247,6 +286,7 @@ components:
           enum:
             - invalid_body
             - invalid_key
+            - invalid_query
             - invalid_ruc
             - unauthorized
             - forbidden
@@ -281,6 +321,16 @@ components:
         apartment: { type: [string, 'null'] }
         block: { type: [string, 'null'] }
         kilometer: { type: [string, 'null'] }
+    TaxpayerPage:
+      type: object
+      required: [items, count, total]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/Taxpayer' }
+        count: { type: integer, minimum: 0, description: Number of items in this page }
+        total: { type: integer, minimum: 0, description: Number of taxpayers in the registry }
     Sync:
       type: object
       required: [status, started_at, finished_at, rows_loaded, rows_rejected, error, progress]

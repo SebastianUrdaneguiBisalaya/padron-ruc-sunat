@@ -15,6 +15,7 @@ from peru_ruc_lookup import (
     NetworkError,
     NotFoundError,
     Sync,
+    Taxpayer,
     UnauthorizedError,
 )
 
@@ -209,6 +210,51 @@ def test_retry_limit(
         assert isinstance(exc.value.__cause__, failure)
     else:
         assert isinstance(exc.value, APIError) and exc.value.code == "no_data"
+
+
+def test_list_taxpayers() -> None:
+    row: dict[str, object] = dict.fromkeys(Taxpayer.model_fields)
+    row.update(ruc="00123456789", name="Demo", status="ACTIVO", extra=True)
+    queries: list[str] = []
+
+    def handle(req: httpx.Request) -> httpx.Response:
+        assert req.method == "GET" and req.url.path == "/v1/ruc"
+        query = req.url.query.decode()
+        queries.append(query)
+        if query == "limit=0":
+            return httpx.Response(400, json={"code": "invalid_query", "message": "Invalid."})
+        count = 2 if query == "limit=2" else 1
+        return httpx.Response(200, json={"items": [row], "count": count, "total": 9, "extra": 1})
+
+    with (
+        httpx.Client(transport=httpx.MockTransport(handle)) as http,
+        Client("reader", http_client=http) as client,
+    ):
+        page = client.list_taxpayers()
+        assert (page.count, page.total, page.items[0].ruc) == (1, 9, "00123456789")
+        client.list_taxpayers(limit=10, offset=0)
+        client.list_taxpayers(after="00123456789")
+        with pytest.raises(APIError) as exc:
+            client.list_taxpayers(limit=0)
+        assert (exc.value.status, exc.value.code) == (400, "invalid_query")
+        with pytest.raises(APIError) as exc:
+            client.list_taxpayers(limit=2)
+        assert exc.value.status == 200
+        with pytest.raises(InvalidRUCError):
+            client.list_taxpayers(after="")
+    assert queries == ["", "limit=10&offset=0", "after=00123456789", "limit=0", "limit=2"]
+
+    async def run() -> None:
+        async with (
+            httpx.AsyncClient(transport=httpx.MockTransport(handle)) as http,
+            AsyncClient("reader", http_client=http) as client,
+        ):
+            assert await client.list_taxpayers(limit=10, offset=5) == page
+            assert queries[-1] == "limit=10&offset=5"
+            with pytest.raises(InvalidRUCError):
+                await client.list_taxpayers(after="1")
+
+    asyncio.run(run())
 
 
 def test_lookup() -> None:

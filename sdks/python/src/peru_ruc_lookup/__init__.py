@@ -18,6 +18,7 @@ from .client import (
     SyncStage,
     SyncStatus,
     Taxpayer,
+    TaxpayerPage,
     UnauthorizedError,
 )
 
@@ -39,6 +40,7 @@ __all__ = [
     "SyncStage",
     "SyncStatus",
     "Taxpayer",
+    "TaxpayerPage",
     "UnauthorizedError",
     "__version__",
 ]
