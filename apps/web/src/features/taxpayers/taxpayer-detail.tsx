@@ -17,11 +17,11 @@ import { ListLoading } from "@/components/list-state";
 import { StatusBadge } from "@/components/status-badge";
 import { useCopy } from "@/lib/use-copy";
 import { useLang } from "@/providers/lang-provider";
+import type { Taxpayer } from "@/utils/taxpayer";
+import { conditionTone, statusTone } from "@/utils/tones";
 
 import { useTaxpayer } from "./queries";
-import type { Taxpayer } from "./schemas";
 import { TaxpayerFailed } from "./taxpayer-failed";
-import { conditionTone, statusTone } from "./tones";
 
 const address = [
   "ubigeo",
