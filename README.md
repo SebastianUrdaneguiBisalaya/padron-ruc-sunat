@@ -122,7 +122,7 @@ required. The web platform has [its own variables](#variables-of-the-platform).
 | `SYNC_TIMEZONE` | `America/Lima` | IANA time zone of `SYNC_SCHEDULE` |
 | `SYNC_WORKERS` | `4` | Goroutines that parse the file, from 1 to 64 |
 | `DATABASE_URL` | `file:/data/padron.db` | SQLite file. In Docker, keep it in `/data`, which is the persistent volume. |
-| `IMAGE_VERSION` | `latest` | Version of the images, such as `0.1.0` |
+| `IMAGE_VERSION` | `latest` | Version of the images, such as `0.2.0` |
 | `BIND_ADDRESS` | `127.0.0.1` | Host interface on which the ports are published |
 | `API_PORT` | `8080` | Host port of the API |
 | `COMPOSE_PROFILES` | | Optional services, separated by commas: `mcp` for the [MCP server](#mcp-server) and `web` for the [web platform](#web-platform) |
@@ -434,8 +434,8 @@ An optional website where a team uses the service without writing code:
 
 The interface is in English and Spanish, and shows every date in Lima time.
 
-The platform needs version 0.2.0 or later of the images. If you installed an older one, download
-`docker-compose.yml` again and update: the API keys are kept.
+The platform needs version 0.2.0 or later of the images. If you installed an older one,
+[update it](CHANGELOG.md#update-from-010) first: the API keys are kept.
 
 ### Deploy the platform
 
@@ -648,8 +648,8 @@ To remove the server, run `docker compose down`, remove `mcp` from `COMPOSE_PROF
 | Stop the services and keep the data | `docker compose down` |
 | Update to the latest version | `docker compose pull`, then `docker compose up -d` |
 
-**Choose a version.** The [releases](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/releases)
-list the changes of each version. To control when you update, set `IMAGE_VERSION` to one of
+**Choose a version.** The [changelog](CHANGELOG.md) lists the changes of each version, and how to
+[update from 0.1.0](CHANGELOG.md#update-from-010). To control when you update, set `IMAGE_VERSION` to one of
 them instead of `latest`.
 
 **Back up the API keys.** The registry can always be downloaded again, but the issued keys
