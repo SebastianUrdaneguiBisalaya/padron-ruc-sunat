@@ -1,56 +1,105 @@
 import type { Localized } from "@/shared/i18n";
 
-const calls = [
-  'lookup_ruc({"ruc":"20987654008"})',
-  'lookup_rucs({"rucs":["20987654016","20987654024"]})',
-  'search_taxpayers({"name":"Loma Azul"})',
-] as const;
+interface Call {
+  tool: "lookup_ruc" | "lookup_rucs" | "search_taxpayers";
+  request: string;
+  /** Some fields of the answer, with their real names. */
+  response: string;
+}
+
+interface Turn {
+  question: string;
+  call: Call;
+  answer: string;
+}
+
 interface ChatContent {
   title: string;
+  summary: string;
+  example: string;
   note: string;
-  turns: readonly [string, (typeof calls)[number], string][];
+  person: string;
+  request: string;
+  response: string;
+  turns: readonly Turn[];
 }
+
+const calls = {
+  one: {
+    tool: "lookup_ruc",
+    request: '{"ruc": "20987654008"}',
+    response: '"status": "ACTIVO", "condition": "HABIDO"',
+  },
+  several: {
+    tool: "lookup_rucs",
+    request: '{"rucs": ["20987654016", "20987654024"]}',
+    response: '"status": "found", "status": "not_found"',
+  },
+  search: {
+    tool: "search_taxpayers",
+    request: '{"name": "loma azul"}',
+    response: '"count": 2, "total": 2',
+  },
+} as const satisfies Record<string, Call>;
+
 export const content: Localized<ChatContent> = {
   es: {
     title: "Pregúntale a tu asistente por un proveedor",
-    note: "Ejemplo de conversación con el servidor MCP y datos ficticios. Es una demostración independiente, sin conexión a un chat real ni afiliación con Anthropic.",
+    summary:
+      "Conecta tu asistente al servidor MCP con una clave de lectura. Puede consultar un RUC, revisar hasta 100 a la vez o buscar por nombre, y responde con los datos de tu propio padrón.",
+    example: "Ejemplo de conversación",
+    note: "Conversación de ejemplo con contribuyentes ficticios. Proyecto independiente, sin afiliación con Anthropic.",
+    person: "Pregunta:",
+    request: "Consulta",
+    response: "Resultado",
     turns: [
-      [
-        "¿A quién pertenece el RUC 20987654008?",
-        calls[0],
-        "A Talleres Niebla Sur S.A.C. Figura como activo y su domicilio está habido.",
-      ],
-      [
-        "Revisa también el 20987654016 y el 20987654024.",
-        calls[1],
-        "El 20987654016 corresponde a Papelera Loma Azul E.I.R.L. Está activo, pero su domicilio figura como no habido. El 20987654024 no aparece en el padrón.",
-      ],
-      [
-        "¿Qué otras empresas llevan Loma Azul en el nombre?",
-        calls[2],
-        "Encontré dos coincidencias. Además de la papelera, está Café Loma Azul S.A.C., con RUC 20987654032.",
-      ],
+      {
+        question: "¿A quién pertenece el RUC 20987654008?",
+        call: calls.one,
+        answer: "A Talleres Niebla Sur S.A.C. Está activo y su domicilio figura como habido.",
+      },
+      {
+        question: "Revisa también el 20987654016 y el 20987654024.",
+        call: calls.several,
+        answer:
+          "El 20987654016 es de Papelera Loma Azul E.I.R.L. Está activo, pero su domicilio figura como no habido. El 20987654024 no aparece en el padrón.",
+      },
+      {
+        question: "¿Qué otras empresas llevan Loma Azul en el nombre?",
+        call: calls.search,
+        answer:
+          "Hay dos coincidencias. Además de la papelera, está Café Loma Azul S.A.C., con RUC 20987654032.",
+      },
     ],
   },
   en: {
     title: "Ask your assistant about a supplier",
-    note: "Example conversation with the MCP server using fictional data. This independent demo has no live chat or affiliation with Anthropic.",
+    summary:
+      "Connect your assistant to the MCP server with a read key. It can look up one RUC, check up to 100 at once or search by name, and it answers from your own copy of the registry.",
+    example: "Example conversation",
+    note: "Example conversation with fictional taxpayers. An independent project, not affiliated with Anthropic.",
+    person: "Question:",
+    request: "Request",
+    response: "Result",
     turns: [
-      [
-        "Who holds RUC 20987654008?",
-        calls[0],
-        "Talleres Niebla Sur S.A.C. The registry lists it as active with a confirmed address (HABIDO).",
-      ],
-      [
-        "Check 20987654016 and 20987654024 too.",
-        calls[1],
-        "20987654016 belongs to Papelera Loma Azul E.I.R.L. It’s active, but its address is listed as NO HABIDO. I couldn’t find 20987654024 in the registry.",
-      ],
-      [
-        "Which other companies have Loma Azul in their name?",
-        calls[2],
-        "I found two matches. Besides the paper company, there’s Café Loma Azul S.A.C., RUC 20987654032.",
-      ],
+      {
+        question: "Who does RUC 20987654008 belong to?",
+        call: calls.one,
+        answer:
+          "Talleres Niebla Sur S.A.C. It’s active, and SUNAT lists its address as HABIDO, which means confirmed.",
+      },
+      {
+        question: "Check 20987654016 and 20987654024 too.",
+        call: calls.several,
+        answer:
+          "20987654016 is Papelera Loma Azul E.I.R.L. It’s active, but its address is NO HABIDO: SUNAT could not confirm it. 20987654024 is not in the registry.",
+      },
+      {
+        question: "Which other companies have Loma Azul in their name?",
+        call: calls.search,
+        answer:
+          "There are two matches. Besides the paper company, there’s Café Loma Azul S.A.C., with RUC 20987654032.",
+      },
     ],
   },
 };

@@ -14,9 +14,9 @@ interface SdksContent {
 
 export const content: Localized<SdksContent> = {
   es: {
-    title: "Consulta por lotes en TypeScript, Python y Go",
+    title: "Intégralo con TypeScript, Python o Go",
     summary:
-      "Cada RUC tiene su propio resultado, incluso si es inválido. Los SDK ofrecen errores tipados y reintentos automáticos solo cuando repetir la petición es seguro.",
+      "Los tres SDK cubren todas las operaciones de la API, con errores tipados y reintentos solo cuando repetir la petición es seguro. En este ejemplo, cada RUC de la lista recibe su propio resultado, incluso el inválido.",
     requirements: {
       typescript: "Node.js 22 o superior, Bun, Deno",
       python: "3.10 o superior, síncrono y asyncio",
@@ -31,9 +31,9 @@ export const content: Localized<SdksContent> = {
     example: "Ejemplo",
   },
   en: {
-    title: "Batch lookups in TypeScript, Python and Go",
+    title: "Build with TypeScript, Python or Go",
     summary:
-      "Each RUC gets a result, even an invalid one. The SDKs return typed errors and only retry requests that are safe to repeat.",
+      "All three SDKs cover every operation of the API, with typed errors and retries only when a request is safe to repeat. In this example each RUC in the list gets its own result, even the invalid one.",
     requirements: {
       typescript: "Node.js 22 or later, Bun, Deno",
       python: "3.10 or later, sync and asyncio",

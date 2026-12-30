@@ -195,7 +195,8 @@ Go:
 - `src/features` has one folder per section of the page, with its component and its texts in `content.ts`. `src/app/[lang]/page.tsx` only joins them, and `src/shared` holds what several sections use.
 - Every text exists in English (default) and Spanish, with the types of `packages/i18n`. The language comes from the query string, `/?lang=en` or `/?lang=es`; `next.config.ts` rewrites it to a static page per language.
 - Links to other sites use `ExternalLink`, which opens a new tab.
-- Black, white and greys only. The exceptions are the logos and the syntax colours of the code.
+- Black, white and greys only. The exceptions are the logos, the syntax colours of the code and the states of the preview.
+- The preview copies a real view of `apps/web`: its classes, its texts of `packages/i18n` and its components and colours of `packages/ui`. Change it when that view changes, and never invent parts of the interface.
 - Sections are server components. Only what moves or reacts is a client component, and motion respects `prefers-reduced-motion`.
 
 ## Testing

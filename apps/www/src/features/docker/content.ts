@@ -53,7 +53,7 @@ export const content: Localized<DockerContent> = {
       "En una carpeta nueva, descarga Compose y la configuración",
       "Genera y guarda la clave del propietario",
       "Descarga las imágenes e inicia",
-      "Espera la primera sincronización. Crea una clave y pega su secreto cuando se ejecute read",
+      "Tras la primera sincronización, crea una clave y pega su secreto",
     ]),
   },
   en: {
@@ -66,7 +66,7 @@ export const content: Localized<DockerContent> = {
       "In a new directory, get the Compose file and configuration",
       "Generate and save the owner key",
       "Pull the images and start",
-      "After the first sync, create a key and paste its secret when read runs",
+      "After the first sync, create a key and paste its secret",
     ]),
   },
 };

@@ -1,5 +1,10 @@
 @import "tailwindcss";
+/* The colours of the web platform, for its preview. */
+@import "../../../../packages/ui/src/styles/colors.css";
 @source "../../../../packages/ui/src/components/{badge,button,select,table}.tsx";
+
+/* The page only has a light theme, whatever the one of the system. */
+@custom-variant dark (&:is(.dark *));
 
 @theme {
   --color-ground: #f6f6f6;
@@ -22,6 +27,10 @@
 }
 
 @layer base {
+  * {
+    @apply border-border;
+  }
+
   html {
     background: var(--color-ground);
     color: var(--color-ink);
