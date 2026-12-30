@@ -6,6 +6,7 @@ import { z } from "zod";
 
 import { apiFailure } from "./api";
 import { getAuth } from "./auth";
+import { isTooLarge } from "./body-limit";
 import { createRateLimit } from "./rate-limit";
 
 import "server-only";
@@ -57,6 +58,7 @@ export function route<Params = unknown>(
     if (request.method !== "GET" && request.headers.get("origin") !== auth.origin) {
       return failure(403, "foreign_origin");
     }
+    if (isTooLarge(request)) return failure(413, "invalid_request");
     const member = await auth.member(request.headers);
     if (!member) return failure(401, "unauthorized");
     if (!can(member.role, permission)) return failure(403, "forbidden");

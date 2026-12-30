@@ -3,6 +3,7 @@ import { shellTexts } from "@peru-ruc-lookup/i18n/web/shell";
 import { TooltipProvider } from "@peru-ruc-lookup/ui/components/tooltip";
 import type { Metadata } from "next";
 import { Geist_Mono, Instrument_Sans } from "next/font/google";
+import { headers } from "next/headers";
 import { notFound } from "next/navigation";
 import { NuqsAdapter } from "nuqs/adapters/next/app";
 
@@ -37,6 +38,7 @@ export async function generateMetadata({ params }: LayoutProps<"/[lang]">): Prom
 export default async function RootLayout({ children, params }: LayoutProps<"/[lang]">) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
+  const nonce = (await headers()).get("x-nonce");
   return (
     // The theme changes the class of this element before React starts.
     <html
@@ -47,7 +49,7 @@ export default async function RootLayout({ children, params }: LayoutProps<"/[la
       <body>
         <NuqsAdapter>
           <LangProvider lang={lang}>
-            <ThemeProvider>
+            <ThemeProvider {...(nonce && { nonce })}>
               <TooltipProvider>
                 <QueryProvider>{children}</QueryProvider>
               </TooltipProvider>

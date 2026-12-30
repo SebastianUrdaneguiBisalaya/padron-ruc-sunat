@@ -15,7 +15,7 @@ GitHub:
    You can also find it in the **Security** tab of the repository, under
    **Report a vulnerability**.
 2. Include as much of the following as you can:
-   - the affected component: API, MCP server, SDK or Docker image;
+   - the affected component: API, MCP server, web platform, SDK or Docker image;
    - the version or commit;
    - the steps to reproduce the problem, or a proof of concept;
    - the impact, and any mitigation that you know of.
@@ -30,6 +30,7 @@ credited unless you prefer to stay anonymous. Please keep the details private un
 This policy covers the code in this repository. Examples of vulnerabilities are:
 
 - access without a valid key, or beyond the scope of a key;
+- access to the web platform without an invitation, or beyond the role of a member;
 - exposure of an API key in a response, a log or an error;
 - injection, or a request that makes the service unavailable;
 - a way to load data that does not come from the configured source.
@@ -47,13 +48,22 @@ other people run.
   use it only to manage keys.
 - Give each client its own key with the narrowest scope, and revoke the keys that are no
   longer used.
-- Publish the service through a reverse proxy with HTTPS. Keep `BIND_ADDRESS=127.0.0.1`
+- Publish the services through a reverse proxy with HTTPS. Keep `BIND_ADDRESS=127.0.0.1`
   so that the ports are not reachable directly.
 - Never send an API key to a browser. Call the API from your own server.
-- The service has no rate limiting. Add it in the reverse proxy if you expose the service
-  to the Internet.
-- Keep a private backup of the key database, and update the images regularly.
+- Keys have no limit of requests by default. Set one when you
+  [create them](README.md#limit-a-key), and limit the requests without a key in the reverse
+  proxy if you expose the API to the Internet.
+- Generate `WEB_AUTH_SECRET` with `openssl rand -hex 32`, apart from the owner key.
+- The proxy of the web platform must replace the `X-Forwarded-For` header with the address of
+  the client. Otherwise anyone can avoid the limit of sign-in attempts of each address.
+- The web platform holds the owner key, so publish it only if your team needs it, and give the
+  administrator role to few people.
+- Keep a private backup of the key database and of the accounts, and update the images regularly.
 
 If a key leaks, revoke it with `DELETE /v1/keys/{id}`. If the owner key leaks, change
 `API_ADMIN_KEY`, recreate the API container, and review the issued keys: whoever had it
 could have created others.
+
+If `WEB_AUTH_SECRET` leaks, change it and run `docker compose up -d`: every session ends, and
+everyone signs in again. The accounts and the invitations remain.

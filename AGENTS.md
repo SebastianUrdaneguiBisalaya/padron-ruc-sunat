@@ -8,7 +8,7 @@ Instructions for coding agents working in this repository.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
-Current state: version 0.1.0 of everything is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers tools to look up and search taxpayers; and the three SDKs cover every operation of the API. The [releases](#releases) section has the names and destinations.
+Current state: version 0.1.0 of the API, the MCP server and the SDKs is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers tools to look up and search taxpayers; the three SDKs cover every operation of the API; and the web platform lets a team use all of it from the browser. The image of the platform is published from version 0.2.0. The [releases](#releases) section has the names and destinations.
 
 ## Hard rules
 
@@ -18,6 +18,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 - **Never commit** secrets, databases or padrón files.
 - **Do not add a dependency** the standard library covers reasonably well.
 - **Never download or write UI components.** Only the maintainer adds them to `packages/ui`, with `make ui-add <names>`. Reuse the ones that are there and build the views by combining them. If one is missing, stop, say which one, and continue when the maintainer has added it.
+- **Delete what a test leaves behind.** Downloaded padrón files, test databases, Docker volumes and images take gigabytes: delete the ones you created as soon as you finish using them, and never the ones of the maintainer.
 - Run `make check` before saying that a change is finished.
 
 ## Structure
@@ -28,14 +29,14 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 | `apps/api/cmd/bench` | Go entry point of `make bench` |
 | `apps/api/internal` | Go packages: `config`, `download`, `padron` (parser), `storage`, `sync`, `keys`, `httpapi` and `benchmark` |
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
-| `apps/web` | Web platform for the team of a deployment (Next.js, Tailwind CSS). Under development. |
+| `apps/web` | Web platform for the team of a deployment (Next.js, Tailwind CSS) |
 | `apps/www` | Landing page (Next.js, Tailwind CSS), in English and Spanish |
 | `packages/auth` | Sign-in of `apps/web`: accounts file, methods, emails, roles and access rules (Better Auth) |
 | `packages/i18n` | Languages, types and formats that both websites share, and the texts of `apps/web` |
 | `packages/ui` | shadcn/ui components, styles and themes that `apps/web` uses |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
 | `openapi.yaml` | API contract |
-| `Dockerfile`, `docker-compose.yml` | Images of the API and the MCP server, and their deployment |
+| `Dockerfile`, `docker-compose.yml` | Images of the API, the MCP server and the web platform, and their deployment |
 | `benchmarks` | Measured sync results (`.txt`), the source for the README tables |
 | `.github/workflows` | Release workflows, for the Docker images and each SDK; there is no CI, so run `make check` locally |
 
@@ -176,7 +177,16 @@ Go:
 - **Lists** use the views of `src/components`: `DataTable` (TanStack Table, with the pages, filters and order done by the server), `Pager`, `ListLoading`, `ListEmpty` and `ListFailed`. On phones they hide the columns that matter less.
 - **Sessions and permissions.** Every page except the sign-in calls `requireMember`, because a layout does not run on every navigation, and every internal route is made with `route`, which also limits the requests of each member. Both need a permission of `packages/auth/src/roles.ts`, the only place that says what each role can do. A test checks that no page or route is left out.
 - **Calls to the API** go through the internal routes, with `getApi` on the server. The browser uses `request`, which checks the answers. `apiFailure` turns the errors of the API into the codes of `errors.ts`. The owner key never leaves the server, and `test/secrets.test.ts` checks it in the code for the browser.
+- **Missing pages.** `[...path]` sends every unknown address to `not-found.tsx`, which shares `PixelPage` with the sign-in.
 - After any change to the interface, look at it in the browser, on a computer and on a phone, with both themes.
+
+### Deployment
+
+- Optional, enabled with `COMPOSE_PROFILES=web`. Compose passes its variables without requiring them, because a deployment of only the API does not have them: the platform checks them when it starts, and stops with the name of the missing one.
+- The image has the `standalone` output of Next.js on distroless Node.js, without root. Only `/tmp` and its own volume, `web`, are writable, and it never mounts the one of the API.
+- `src/proxy.ts` gives each page a CSP with a new nonce, and `next.config.ts` the other headers. A library that adds a script or a style from another site does not work: do not loosen the policy for it.
+- `isTooLarge` rejects bodies over 16 KiB or without a size. Every route that reads a body goes through it.
+- The reverse proxy must replace `X-Forwarded-For`, which the limits of the sign-in use.
 
 ### Sign-in
 
@@ -197,6 +207,7 @@ Go:
 - Links to other sites use `ExternalLink`, which opens a new tab.
 - Black, white and greys only. The exceptions are the logos, the syntax colours of the code and the states of the preview.
 - The preview copies a real view of `apps/web`: its classes, its texts of `packages/i18n` and its components and colours of `packages/ui`. Change it when that view changes, and never invent parts of the interface.
+- An address that does not exist shows `features/not-found`. The rewrites of `next.config.ts` choose its language.
 - Sections are server components. Only what moves or reacts is a client component, and motion respects `prefers-reduced-motion`.
 
 ## Testing
@@ -217,13 +228,13 @@ Pushing a tag releases the services or an SDK; ordinary pushes never publish.
 
 | What | Tag | Destination |
 | --- | --- | --- |
-| API and MCP server | `vX.Y.Z` | Docker images on GitHub Container Registry, and a GitHub release |
+| API, MCP server and web platform | `vX.Y.Z` | Docker images on GitHub Container Registry, and a GitHub release |
 | TypeScript | `sdks/typescript/vX.Y.Z` | npm |
 | Python | `sdks/python/vX.Y.Z` | PyPI |
 | Go | `sdks/go/vX.Y.Z` (format required by Go) | Go module proxy |
 
 - npm and PyPI use **trusted publishing** (OIDC). Never add registry tokens to the repository.
 - The tag version must match the package manifest; the workflow checks it. For TypeScript, also update `VERSION` in `src/index.ts`.
-- The API and the MCP server share one version, because the MCP server depends on the API and they are deployed together. Before tagging, update it in `apps/mcp/package.json`, `apps/mcp/src/app.ts` and `openapi.yaml`; the workflow checks the three.
-- The image names, `ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-api` and `-mcp`, are public: do not rename them.
+- The API, the MCP server and the web platform share one version, because the other two depend on the API and they are deployed together. Before tagging, update it in `apps/mcp/package.json`, `apps/mcp/src/app.ts`, `apps/web/package.json` and `openapi.yaml`; the workflow checks the four.
+- The image names, `ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-api`, `-mcp` and `-web`, are public: do not rename them.
 - GitHub Actions are pinned to a commit SHA with the version in a comment.

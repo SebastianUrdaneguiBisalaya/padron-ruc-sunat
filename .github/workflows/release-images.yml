@@ -1,7 +1,8 @@
 name: Release Docker images
 
-# Publishes the API and MCP images to GitHub Container Registry with the
-# built-in token, then creates the GitHub release. Both share one version.
+# Publishes the images of the API, the MCP server and the web platform to GitHub
+# Container Registry with the built-in token, then creates the GitHub release.
+# The three share one version.
 on:
   push:
     tags: ["v*"]
@@ -21,6 +22,7 @@ jobs:
           version="${GITHUB_REF_NAME#v}"
           [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
           test "$version" = "$(jq -r .version apps/mcp/package.json)"
+          test "$version" = "$(jq -r .version apps/web/package.json)"
           grep -qF "version: \"$version\"" apps/mcp/src/app.ts
           grep -qxF "  version: $version" openapi.yaml
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
@@ -60,23 +62,28 @@ jobs:
       - run: docker buildx create --use
       - name: Publish the version
         run: |
-          for target in api mcp; do
+          for target in api mcp web; do
             docker buildx build --push --target "$target" \
               --platform linux/amd64,linux/arm64 \
               --tag "$IMAGE-$target:${GITHUB_REF_NAME#v}" .
           done
+      # Without a network, so the platform cannot send emails with its invented key.
       - name: Start the published images
         run: |
-          for target in api mcp; do
+          for target in api mcp web; do
             docker run --detach --name "$target" --network none --read-only --tmpfs /tmp \
-              --env API_ADMIN_KEY="$(openssl rand -hex 32)" "$IMAGE-$target:${GITHUB_REF_NAME#v}"
+              --env API_ADMIN_KEY="$(openssl rand -hex 32)" \
+              --env WEB_URL=http://localhost:3001 --env WEB_AUTH_SECRET="$(openssl rand -hex 32)" \
+              --env WEB_ADMIN_EMAILS=admin@example.com \
+              --env WEB_RESEND_API_KEY=unused --env WEB_EMAIL_FROM=ruc@example.com \
+              "$IMAGE-$target:${GITHUB_REF_NAME#v}"
             timeout 90 sh -c "until [ \"\$(docker inspect -f '{{.State.Health.Status}}' $target)\" = healthy ]; do sleep 2; done" ||
               { docker logs "$target"; exit 1; }
           done
-      # "latest" moves only when both images work.
+      # "latest" moves only when all the images work.
       - name: Update latest
         run: |
-          for target in api mcp; do
+          for target in api mcp web; do
             docker buildx imagetools create --tag "$IMAGE-$target:latest" \
               "$IMAGE-$target:${GITHUB_REF_NAME#v}"
           done

@@ -50,5 +50,38 @@ services:
       api:
         condition: service_healthy
 
+  # Optional: deployed only when COMPOSE_PROFILES includes "web".
+  web:
+    <<: *service
+    profiles: [web]
+    image: ghcr.io/sebastianurdaneguibisalaya/peru-ruc-lookup-web:${IMAGE_VERSION:-latest}
+    build:
+      context: .
+      target: web
+    # The platform checks its variables when it starts. Compose would ask for the required
+    # ones even in the deployments without it.
+    environment:
+      PORT: "3001"
+      API_URL: http://api:8080
+      API_ADMIN_KEY: ${API_ADMIN_KEY:?Set API_ADMIN_KEY in .env}
+      WEB_URL: ${WEB_URL:-}
+      WEB_AUTH_SECRET: ${WEB_AUTH_SECRET:-}
+      WEB_ADMIN_EMAILS: ${WEB_ADMIN_EMAILS:-}
+      WEB_DATABASE_URL: file:/data/web.db
+      WEB_RESEND_API_KEY: ${WEB_RESEND_API_KEY:-}
+      WEB_EMAIL_FROM: ${WEB_EMAIL_FROM:-}
+      WEB_RESEND_TEMPLATE_ID: ${WEB_RESEND_TEMPLATE_ID:-}
+      WEB_GOOGLE_CLIENT_ID: ${WEB_GOOGLE_CLIENT_ID:-}
+      WEB_GOOGLE_CLIENT_SECRET: ${WEB_GOOGLE_CLIENT_SECRET:-}
+    ports:
+      - "${BIND_ADDRESS:-127.0.0.1}:${WEB_PORT:-3001}:3001"
+    volumes:
+      - web:/data
+    depends_on:
+      api:
+        condition: service_healthy
+
 volumes:
   data:
+  # The accounts of the web platform, apart from the data of the API.
+  web:

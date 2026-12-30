@@ -1,6 +1,16 @@
 import type { NextConfig } from "next";
 import path from "node:path";
 
+/** Shows the page of an address that does not exist, in the language of its URL. */
+const notFound = (source: string) => [
+  {
+    source,
+    has: [{ type: "query" as const, key: "lang", value: "es" }],
+    destination: "/es/not-found",
+  },
+  { source, destination: "/en/not-found" },
+];
+
 const nextConfig: NextConfig = {
   transpilePackages: ["@peru-ruc-lookup/i18n", "@peru-ruc-lookup/ui"],
   turbopack: {
@@ -26,8 +36,10 @@ const nextConfig: NextConfig = {
       },
       { source: "/", destination: "/en" },
     ],
-    afterFiles: [],
-    fallback: [],
+    // One segment would match the language, so it is checked before the dynamic routes.
+    // The languages stay out: the home page arrives here as one of them.
+    afterFiles: notFound("/:path((?!(?:en|es|_next)$)[^/]+)"),
+    fallback: notFound("/:path*"),
   }),
 };
 

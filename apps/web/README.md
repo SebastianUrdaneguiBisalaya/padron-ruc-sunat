@@ -1,7 +1,8 @@
 # Web platform
 
-The web platform of Peruvian RUC Lookup, built with Next.js and Tailwind CSS. It is under
-development: teams will use it to look up taxpayers and manage the service.
+The web platform of Peruvian RUC Lookup, built with Next.js and Tailwind CSS. Teams use
+it to look up taxpayers and manage the service. To deploy it with Docker, follow the
+[main guide](../../README.md#deploy-the-platform).
 
 From the root of the repository, write the configuration in `apps/web/.env` and start it:
 
@@ -42,7 +43,8 @@ they invite the rest from the "Team" page. Enable one method or both. The platfo
 - **HTTPS**: `WEB_URL` must use it, except on `localhost`. The proxy in front of the platform must
   replace the `X-Forwarded-For` header with the address of the client, which limits the attempts.
 
-The accounts are in a SQLite file, `WEB_DATABASE_URL`. The code is in
+The accounts are in a SQLite file, `WEB_DATABASE_URL` (`file:web.db` by default, and
+`file:/data/web.db` in Docker). The code is in
 [`packages/auth`](../../packages/auth).
 
 ## Bulk lookup
@@ -50,6 +52,12 @@ The accounts are in a SQLite file, `WEB_DATABASE_URL`. The code is in
 The "Bulk lookup" page takes pasted RUCs, a CSV file or both, up to **10,000 RUCs** and **5 MB**. The
 file is read in the browser and is not stored on the server. The list is looked up in parts of 100,
 and the results can be exported as CSV.
+
+## Security of the responses
+
+`src/proxy.ts` gives each page a Content Security Policy with a new nonce, so the browser only runs the
+scripts of the platform. `next.config.ts` adds the other headers. A request with a body must declare its
+size, up to 16 KiB; the rest get 413.
 
 ## Structure
 

@@ -29,3 +29,20 @@ test("a URL with a language shows its page and remembers it", () => {
   });
   expect(visit("/?lang=es", { cookie: "lang=es" }).cookie).toBeUndefined();
 });
+
+/** The nonce of a new page, after checking that Next.js receives it too. */
+function visitNonce() {
+  const { headers } = proxy(new NextRequest("http://localhost:3001/?lang=en"));
+  const policy = headers.get("content-security-policy") ?? "";
+  const nonce = /script-src 'self' 'nonce-([\w-]+)' 'strict-dynamic';/.exec(policy)?.[1];
+  expect(policy).toContain("frame-ancestors 'none'");
+  expect(headers.get("x-middleware-request-content-security-policy")).toBe(policy);
+  expect(headers.get("x-middleware-request-x-nonce")).toBe(nonce ?? "");
+  return nonce;
+}
+
+test("each page allows only its own scripts, with a nonce that never repeats", () => {
+  const first = visitNonce();
+  expect(first).toBeDefined();
+  expect(visitNonce()).not.toBe(first);
+});
