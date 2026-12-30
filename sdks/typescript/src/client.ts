@@ -168,23 +168,150 @@ export interface Sync {
 }
 
 const idSchema = z.string().regex(/^[0-9a-f]{32}$/);
-const keySchema = z.object({
+// Version 0.1.0 of the API does not send the dates or the owner.
+const dateSchema = z.iso
+  .datetime({ offset: true })
+  .nullish()
+  .transform((date) => (date ? new Date(date) : null));
+const keyFields = z.object({
   id: idSchema,
   name: z.string().min(1),
   scope: z.enum(["read", "write"]),
+  owner: z
+    .string()
+    .nullish()
+    .transform((owner) => owner ?? null),
+  created_at: dateSchema,
+  last_used_at: dateSchema,
+  revoked_at: dateSchema,
 });
-const createdSchema = keySchema.extend({ secret: z.string().min(1) });
+const toKey = (key: z.output<typeof keyFields>): Key => ({
+  id: key.id,
+  name: key.name,
+  scope: key.scope,
+  owner: key.owner,
+  createdAt: key.created_at,
+  lastUsedAt: key.last_used_at,
+  revokedAt: key.revoked_at,
+});
+const keySchema = keyFields.transform(toKey);
+const createdSchema = keyFields
+  .extend({ secret: z.string().min(1) })
+  .transform((key) => ({ ...toKey(key), secret: key.secret }));
 /** `write` includes `read` and allows starting syncs. */
 export type Scope = "read" | "write";
-/** An active API key, without its secret. */
+/** An API key, without its secret. */
 export interface Key {
   id: string;
   name: string;
   scope: Scope;
+  /** Who uses the key. Null if it belongs to nobody in particular. */
+  owner: string | null;
+  /** Null for keys created by version 0.1.0 of the API. */
+  createdAt: Date | null;
+  /** Null if it has not been used. */
+  lastUsedAt: Date | null;
+  /** Null while the key is active. */
+  revokedAt: Date | null;
+}
+export interface CreateKeyOptions {
+  /**
+   * Who uses the key, for example a user ID, to filter the usage. Up to 100 characters.
+   * Leave it out for a key that several people share.
+   */
+  owner?: string;
 }
 export interface CreatedKey extends Key {
   /** What clients send as API key. It cannot be retrieved again. */
   secret: string;
+}
+
+const usageFields = z.object({
+  requests: z.int().nonnegative(),
+  errors: z.int().nonnegative(),
+  rucs: z.int().nonnegative(),
+  average_latency_ms: z.number().nonnegative().nullable(),
+});
+const toUsage = (usage: z.output<typeof usageFields>): Usage => ({
+  requests: usage.requests,
+  errors: usage.errors,
+  rucs: usage.rucs,
+  averageLatencyMs: usage.average_latency_ms,
+});
+const keyUsageFields = usageFields.extend({ key: keySchema });
+const usagePageSchema = z
+  .object({
+    items: z.array(keyUsageFields.transform((item) => ({ ...toUsage(item), key: item.key }))),
+    count: z.int().nonnegative(),
+    total: z.int().nonnegative(),
+  })
+  .refine((page) => page.count === page.items.length);
+const keyUsageSchema = keyUsageFields
+  .extend({
+    operations: z.array(
+      usageFields
+        .extend({ operation: z.string() })
+        .transform((item) => ({ ...toUsage(item), operation: item.operation })),
+    ),
+    points: z.array(
+      usageFields
+        .extend({ start: z.iso.datetime({ offset: true }) })
+        .transform((item) => ({ ...toUsage(item), start: new Date(item.start) })),
+    ),
+  })
+  .transform((usage) => ({
+    ...toUsage(usage),
+    key: usage.key,
+    operations: usage.operations,
+    points: usage.points,
+  }));
+/** Requests added up. */
+export interface Usage {
+  requests: number;
+  /** Requests that failed. A RUC that is not in the registry is not a failure. */
+  errors: number;
+  /** Well-formed RUCs looked up. Lists and searches do not count. */
+  rucs: number;
+  /** Null without requests. */
+  averageLatencyMs: number | null;
+}
+export interface KeyUsage extends Usage {
+  /** Active or revoked. */
+  key: Key;
+}
+export interface UsagePage {
+  items: KeyUsage[];
+  /** Number of items in this page. */
+  count: number;
+  /** Number of keys in all the pages. */
+  total: number;
+}
+export interface KeyUsageDetail extends KeyUsage {
+  /** Only the operations with requests, such as `lookup` or `search`. */
+  operations: (Usage & { operation: string })[];
+  /** Every day or hour of the range in order, also those without requests. */
+  points: (Usage & { start: Date })[];
+}
+/** Up to 12 months. Default: the last 30 days. */
+export interface UsageRange {
+  /** First day, for example `2026-12-01`. Default: 29 days before the last one. */
+  from?: string;
+  /** Last day, which is included. Default: today. */
+  to?: string;
+  /** IANA time zone of the days, for example `America/Lima`. Default: `UTC`. */
+  timezone?: string;
+}
+export interface ListUsageOptions extends UsageRange {
+  /** Return only the keys with exactly this owner. */
+  owner?: string;
+  /** Items per page, from 1 to 100. Default: 50. */
+  limit?: number;
+  /** Keys to skip. */
+  offset?: number;
+}
+export interface KeyUsageOptions extends UsageRange {
+  /** Size of each point. `hour` allows up to 31 days. Default: `day`. */
+  interval?: "day" | "hour";
 }
 
 export interface ClientOptions {
@@ -194,6 +321,14 @@ export interface ClientOptions {
   timeoutMs?: number;
   /** Replaces the global `fetch`, for example to use a proxy. */
   fetch?: typeof fetch;
+}
+
+function withQuery(path: string, values: Record<string, string | number | undefined>): string {
+  const query = new URLSearchParams();
+  for (const [name, value] of Object.entries(values)) {
+    if (value !== undefined) query.set(name, String(value));
+  }
+  return query.size ? path + "?" + String(query) : path;
 }
 
 function sleep(ms: number, signal?: AbortSignal) {
@@ -326,11 +461,7 @@ export class Client {
   ): Promise<TaxpayerPage> {
     const { limit, offset, after, search } = options;
     if (after !== undefined && !rucSchema.safeParse(after).success) throw new InvalidRUCError();
-    const query = new URLSearchParams();
-    for (const [name, value] of Object.entries({ limit, offset, after, search })) {
-      if (value !== undefined) query.set(name, String(value));
-    }
-    const path = query.size ? "/v1/ruc?" + String(query) : "/v1/ruc";
+    const path = withQuery("/v1/ruc", { limit, offset, after, search });
     const result = pageSchema.safeParse(await this.#request("GET", path, 200, signal));
     if (!result.success) throw new APIError(200);
     return result.data;
@@ -383,13 +514,18 @@ export class Client {
   }
 
   /** Creates a key and returns its secret, only this once. Needs the owner key. */
-  async createKey(name: string, scope: Scope, signal?: AbortSignal): Promise<CreatedKey> {
+  async createKey(
+    name: string,
+    scope: Scope,
+    options: CreateKeyOptions = {},
+    signal?: AbortSignal,
+  ): Promise<CreatedKey> {
     const data = await this.#request(
       "POST",
       "/v1/keys",
       201,
       signal,
-      JSON.stringify({ name, scope }),
+      JSON.stringify({ name, scope, owner: options.owner }),
     );
     const result = createdSchema.safeParse(data);
     if (!result.success) throw new APIError(201);
@@ -408,6 +544,35 @@ export class Client {
   async revokeKey(id: string, signal?: AbortSignal): Promise<void> {
     if (!idSchema.safeParse(id).success) throw new TypeError("Invalid key ID");
     await this.#request("DELETE", "/v1/keys/" + id, 204, signal);
+  }
+
+  /**
+   * Returns a page of the keys, active and revoked, with their usage. Needs the owner key.
+   * Fails with the code `invalid_query` if an option is not valid.
+   */
+  async listUsage(options: ListUsageOptions = {}, signal?: AbortSignal): Promise<UsagePage> {
+    const { from, to, timezone, owner, limit, offset } = options;
+    const path = withQuery("/v1/usage", { from, to, timezone, owner, limit, offset });
+    const result = usagePageSchema.safeParse(await this.#request("GET", path, 200, signal));
+    if (!result.success) throw new APIError(200);
+    return result.data;
+  }
+
+  /**
+   * Returns the usage of a key over time. Needs the owner key. Fails with NotFoundError if
+   * there is no such key, or if it was revoked more than 12 months ago.
+   */
+  async keyUsage(
+    id: string,
+    options: KeyUsageOptions = {},
+    signal?: AbortSignal,
+  ): Promise<KeyUsageDetail> {
+    if (!idSchema.safeParse(id).success) throw new TypeError("Invalid key ID");
+    const { from, to, timezone, interval } = options;
+    const path = withQuery("/v1/usage/" + id, { from, to, timezone, interval });
+    const result = keyUsageSchema.safeParse(await this.#request("GET", path, 200, signal));
+    if (!result.success) throw new APIError(200);
+    return result.data;
   }
 
   async #sync(method: string, path: string, status: number, signal?: AbortSignal): Promise<Sync> {

@@ -4,7 +4,7 @@ Client for [Peruvian RUC Lookup](https://github.com/SebastianUrdaneguiBisalaya/p
 a self-hosted service that looks up Peruvian taxpayers by RUC, their 11-digit tax
 identification number, in the registry published by SUNAT.
 
-- Look up taxpayers, start and follow registry syncs, and manage API keys.
+- Look up taxpayers, start and follow registry syncs, manage API keys, and see their usage.
 - Validated responses, errors for `errors.Is` and `errors.As`, and automatic retries when they
   are safe.
 - No dependencies outside the standard library. Safe for concurrent use.
@@ -68,9 +68,11 @@ Every method takes a `context.Context` first.
 | `LatestSync(ctx)` | `Read` | The state of the running or most recent sync |
 | `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
 | `StartSync(ctx)` | `Write` | The state of the sync that was started in the background |
-| `CreateKey(ctx, name, scope)` | Owner key | The new key, with its `Secret` |
+| `CreateKey(ctx, name, scope, opts...)` | Owner key | The new key, with its `Secret` |
 | `ListKeys(ctx)` | Owner key | The active keys, without their secrets |
 | `RevokeKey(ctx, id)` | Owner key | Only an error. It does not fail if the key no longer exists. |
+| `ListUsage(ctx, opts)` | Owner key | A page of the active and revoked keys with their usage |
+| `KeyUsage(ctx, id, opts)` | Owner key | The usage of a key by operation and by day or hour |
 
 The `Write` scope includes `Read`. The owner key is the `API_ADMIN_KEY` of the deployment, and
 can use every operation.
@@ -166,12 +168,44 @@ fmt.Println(key.ID, key.Secret) // The secret cannot be retrieved again.
 return admin.RevokeKey(ctx, key.ID)
 ```
 
+### See the usage of the keys
+
+The owner is optional: it says who uses the key, to filter the usage. Leave it out for a key
+that several people share.
+
+```go
+key, err := admin.CreateKey(ctx, "billing", peruruc.Read, peruruc.WithOwner("ana"))
+if err != nil {
+	return err
+}
+
+days := peruruc.UsageRange{From: "2026-12-01", To: "2026-12-31", TimeZone: "America/Lima"}
+page, err := admin.ListUsage(ctx, peruruc.UsageOptions{UsageRange: days, Owner: "ana"})
+if err != nil {
+	return err
+}
+for _, item := range page.Items {
+	fmt.Println(item.Key.Name, item.Requests, item.Errors)
+}
+
+usage, err := admin.KeyUsage(ctx, key.ID, peruruc.KeyUsageOptions{UsageRange: days})
+if err != nil {
+	return err
+}
+for _, point := range usage.Points {
+	fmt.Println(point.Start, point.Requests)
+}
+```
+
+Both days are included, and the range has up to 12 months. By default it is the last 30 days
+in UTC. `Interval: peruruc.Hourly` returns a point for each hour, in up to 31 days.
+
 ## Errors
 
 | Error | Cause |
 | --- | --- |
 | `ErrInvalidRUC` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
-| `ErrNotFound` | The RUC is not in the registry, or no sync has run yet |
+| `ErrNotFound` | The RUC or the key does not exist, or no sync has run yet |
 | `ErrUnauthorized` | The key is missing, unknown or revoked |
 | `ErrForbidden` | The key does not have the required scope |
 | `*APIError` | Any unexpected response, including those that match the errors above |

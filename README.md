@@ -12,6 +12,7 @@ SQLite and answers lookups from your own server.
 - **Safe updates.** Each sync loads the new registry separately. The current data keeps
   answering lookups until the new data is complete, and stays in use if the sync fails.
 - **Access control.** API keys with `read` or `write` scope, which you can revoke at any time.
+- **Usage per key.** Requests, errors, RUCs looked up and latency of each key, for up to 12 months.
 - **Ready to integrate.** SDKs for TypeScript, Python and Go, and an optional MCP server for
   AI assistants.
 
@@ -139,6 +140,8 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `POST /v1/keys` | Owner key | Create a key |
 | `GET /v1/keys` | Owner key | List the active keys, without their secrets |
 | `DELETE /v1/keys/{id}` | Owner key | Revoke a key, effective on the next request |
+| `GET /v1/usage` | Owner key | List the keys with their usage |
+| `GET /v1/usage/{id}` | Owner key | Get the usage of a key over time |
 
 The `write` scope includes `read`, and the owner key can use every endpoint. The
 [OpenAPI document](openapi.yaml) describes every request, response and error.
@@ -221,6 +224,52 @@ and punctuation:
   `LOPEZ`. A shorter one matches only the whole word.
 - Initials count as one word, so `SAC` and `S.A.C.` give the same results.
 
+### See the usage of each key
+
+`GET /v1/usage` returns the active and revoked keys, in pages, with their usage between two days:
+
+```sh
+curl -H "Authorization: Bearer $API_ADMIN_KEY" \
+  "http://localhost:8080/v1/usage?from=2026-12-01&to=2026-12-31&timezone=America/Lima"
+```
+
+```json
+{
+  "items": [
+    {
+      "key": {
+        "id": "0123456789abcdef0123456789abcdef",
+        "name": "billing",
+        "scope": "read",
+        "owner": "ana",
+        "created_at": "2026-12-01T15:04:05Z",
+        "last_used_at": "2026-12-29T18:30:00Z",
+        "revoked_at": null
+      },
+      "requests": 1200,
+      "errors": 3,
+      "rucs": 4100,
+      "average_latency_ms": 0.8
+    }
+  ],
+  "count": 1,
+  "total": 1
+}
+```
+
+- Both days are included, and the range has up to 12 months. By default it is the last 30 days
+  in UTC.
+- `GET /v1/usage/{id}` adds the usage by operation and a point for each day. With
+  `interval=hour`, there is a point for each hour in ranges of up to 31 days.
+- **The owner is optional.** Send `owner` when you create a key to say who uses it, and
+  `?owner=ana` returns only the keys of that person. Leave it out for a key that several people
+  share: its usage is counted together.
+- Lookups, lists, searches and sync starts are counted. The owner key and the state of the
+  syncs are not. A 404 is not an error, because it is a valid answer.
+- The usage never contains RUCs, searched names or secrets, and is deleted after 12 months.
+- It is saved every 10 seconds and when the API stops. If the API is killed, up to the last 10
+  seconds are lost.
+
 ### Handle errors
 
 Errors have a stable `code` for programs and a `message` for people, which may change:
@@ -232,10 +281,11 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 | Status | Code | Meaning |
 | --- | --- | --- |
 | 400 | `invalid_ruc` | The RUC does not have exactly 11 digits |
-| 400 | `invalid_query` | `limit`, `offset` or `search` is not valid, or `offset` was sent with `after` |
+| 400 | `invalid_query` | `limit`, `offset` or `search` is not valid, or `offset` was sent with `after`. In the usage, a date, the range, the time zone or another parameter is not valid. |
 | 401 | `unauthorized` | The key is missing, unknown or revoked |
 | 403 | `forbidden` | The key does not have the required scope |
 | 404 | `ruc_not_found` | The RUC is not in the registry |
+| 404 | `key_not_found` | The key of the usage does not exist, or was revoked more than 12 months ago |
 | 409 | `sync_running` | A sync is already running |
 | 503 | `no_data` | The registry has not been loaded yet. `Retry-After` says how long to wait. |
 | 503 | `search_unavailable` | Version 0.1.0 loaded the registry, without an index of names. The sync that starts with the new version adds it; the other lookups work meanwhile. |
@@ -450,7 +500,7 @@ list the changes of each version. To control when you update, set `IMAGE_VERSION
 them instead of `latest`.
 
 **Back up the API keys.** The registry can always be downloaded again, but the issued keys
-cannot be recovered. They are stored apart from the registry, as SHA-256 digests:
+cannot be recovered. They are stored apart from the registry, as SHA-256 digests, with their usage:
 
 ```sh
 docker compose cp api:/data/padron.db.keys.db ./keys-backup.db

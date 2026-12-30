@@ -5,7 +5,7 @@ import random
 import re
 import time
 from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
-from datetime import datetime
+from datetime import date, datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
 from urllib.parse import urlencode
@@ -15,6 +15,7 @@ from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 Scope = Literal["read", "write"]
 LookupStatus = Literal["found", "not_found", "invalid"]
+UsageInterval = Literal["day", "hour"]
 SyncStatus = Literal["running", "succeeded", "unchanged", "failed"]
 SyncStage = Literal["downloading", "verifying", "loading", "indexing"]
 T = TypeVar("T")
@@ -150,15 +151,96 @@ class Sync(BaseModel):
 class Key(BaseModel):
     """An issued key without its secret."""
 
+    # Version 0.1.0 of the API does not send the dates or the owner.
     id: str = Field(pattern=_ID)
     name: str = Field(min_length=1)
     scope: Scope
+    owner: str | None = None
+    """Who uses the key. None if it belongs to nobody in particular."""
+    created_at: datetime | None = None
+    """None for keys created by version 0.1.0 of the API."""
+    last_used_at: datetime | None = None
+    """None if it has not been used."""
+    revoked_at: datetime | None = None
+    """None while the key is active."""
 
 
 class CreatedKey(Key):
     """A new key whose secret is available only at creation."""
 
     secret: str = Field(min_length=1, repr=False)
+
+
+class Usage(BaseModel):
+    """Requests added up."""
+
+    requests: int = Field(ge=0)
+    errors: int = Field(ge=0)
+    """Requests that failed. A RUC that is not in the registry is not a failure."""
+    rucs: int = Field(ge=0)
+    """Well-formed RUCs looked up. Lists and searches do not count."""
+    average_latency_ms: float | None = Field(ge=0)
+    """None without requests."""
+
+
+class KeyUsage(Usage):
+    """Usage of a key, active or revoked."""
+
+    key: Key
+
+
+class UsagePage(BaseModel):
+    """Usage of some keys, in creation order."""
+
+    items: list[KeyUsage]
+    count: int = Field(ge=0)
+    """Number of items in this page."""
+    total: int = Field(ge=0)
+    """Number of keys in all the pages."""
+
+
+class OperationUsage(Usage):
+    """Usage of an operation, such as lookup or search."""
+
+    operation: str
+
+
+class UsagePoint(Usage):
+    """Usage in a day or an hour."""
+
+    start: datetime
+
+
+class KeyUsageDetail(KeyUsage):
+    """Usage of a key over time."""
+
+    operations: list[OperationUsage]
+    """Only the operations with requests."""
+    points: list[UsagePoint]
+    """Every day or hour of the range in order, also those without requests."""
+
+
+def _key_input(name: str, scope: Scope, owner: str | None) -> dict[str, object]:
+    body: dict[str, object] = {"name": name, "scope": scope}
+    if owner is not None:
+        body["owner"] = owner
+    return body
+
+
+def _usage_path(path: str, **values: object) -> str:
+    query = {
+        name.rstrip("_"): value.isoformat() if isinstance(value, date) else value
+        for name, value in values.items()
+        if value is not None
+    }
+    return path + ("?" + urlencode(query) if query else "")
+
+
+def _usage_page(response: httpx.Response) -> UsagePage:
+    page = _decode(response, TypeAdapter(UsagePage))
+    if page.count != len(page.items):
+        raise _response_error(response)
+    return page
 
 
 class APIError(Exception):
@@ -180,7 +262,7 @@ class ForbiddenError(APIError):
 
 
 class NotFoundError(APIError):
-    """The registry has no matching taxpayer or no sync has run yet (404)."""
+    """The taxpayer or the key does not exist, or no sync has run yet (404)."""
 
 
 class InvalidRUCError(ValueError):
@@ -219,7 +301,7 @@ def _response_error(response: httpx.Response) -> APIError | InvalidRUCError:
         return UnauthorizedError(status, code, message)
     if status == 403:
         return ForbiddenError(status, code, message)
-    if status == 404 and code in ("ruc_not_found", "sync_not_found"):
+    if status == 404 and code in ("ruc_not_found", "sync_not_found", "key_not_found"):
         return NotFoundError(status, code, message)
     return APIError(status, code, message)
 
@@ -233,10 +315,10 @@ def _decode(response: httpx.Response, adapter: TypeAdapter[T]) -> T:
     raise _response_error(response)
 
 
-def _key_path(key_id: str) -> str:
+def _key_path(key_id: str, collection: str = "keys") -> str:
     if not re.fullmatch(_ID, key_id):
         raise ValueError("Invalid key ID")
-    return "/v1/keys/" + key_id
+    return f"/v1/{collection}/{key_id}"
 
 
 def _retry_after(response: httpx.Response) -> float:
@@ -428,10 +510,14 @@ class Client:
             failures += 1
             time.sleep(_watch_delay(failures, wait, error))
 
-    def create_key(self, name: str, scope: Scope) -> CreatedKey:
-        """Create a key as admin. Save its secret before discarding the result."""
+    def create_key(self, name: str, scope: Scope, *, owner: str | None = None) -> CreatedKey:
+        """Create a key as admin. Save its secret before discarding the result.
+
+        The owner is who uses the key, for example a user ID, to filter the usage. Leave it
+        out for a key that several people share.
+        """
         response = self._request(
-            "POST", 201, "/v1/keys", body={"name": name, "scope": scope}, retry=False
+            "POST", 201, "/v1/keys", body=_key_input(name, scope, owner), retry=False
         )
         return _decode(response, TypeAdapter(CreatedKey))
 
@@ -443,6 +529,53 @@ class Client:
     def revoke_key(self, key_id: str) -> None:
         """Revoke a key as admin. An absent key also counts as success."""
         self._request("DELETE", 204, _key_path(key_id))
+
+    def list_usage(
+        self,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        timezone: str | None = None,
+        owner: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> UsagePage:
+        """Return a page of the keys, active and revoked, with their usage. Requires admin.
+
+        The range includes both days and has up to 12 months. It is the last 30 days by
+        default. The time zone is an IANA name, and UTC by default. The limit goes from 1
+        to 100, and is 50 by default. With owner, return only its keys.
+        """
+        path = _usage_path(
+            "/v1/usage",
+            from_=from_,
+            to=to,
+            timezone=timezone,
+            owner=owner,
+            limit=limit,
+            offset=offset,
+        )
+        return _usage_page(self._request("GET", 200, path))
+
+    def key_usage(
+        self,
+        key_id: str,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        timezone: str | None = None,
+        interval: UsageInterval | None = None,
+    ) -> KeyUsageDetail:
+        """Return the usage of a key by day, or by hour in up to 31 days. Requires admin.
+
+        The range is that of list_usage. Raises NotFoundError if there is no such key, or if
+        it was revoked more than 12 months ago.
+        """
+        path = _usage_path(
+            _key_path(key_id, "usage"), from_=from_, to=to, timezone=timezone, interval=interval
+        )
+        response = self._request("GET", 200, path)
+        return _decode(response, TypeAdapter(KeyUsageDetail))
 
 
 class AsyncClient:
@@ -599,10 +732,14 @@ class AsyncClient:
             failures += 1
             await asyncio.sleep(_watch_delay(failures, wait, error))
 
-    async def create_key(self, name: str, scope: Scope) -> CreatedKey:
-        """Create a key as admin. Save its secret before discarding the result."""
+    async def create_key(self, name: str, scope: Scope, *, owner: str | None = None) -> CreatedKey:
+        """Create a key as admin. Save its secret before discarding the result.
+
+        The owner is who uses the key, for example a user ID, to filter the usage. Leave it
+        out for a key that several people share.
+        """
         response = await self._request(
-            "POST", 201, "/v1/keys", body={"name": name, "scope": scope}, retry=False
+            "POST", 201, "/v1/keys", body=_key_input(name, scope, owner), retry=False
         )
         return _decode(response, TypeAdapter(CreatedKey))
 
@@ -614,3 +751,50 @@ class AsyncClient:
     async def revoke_key(self, key_id: str) -> None:
         """Revoke a key as admin. An absent key also counts as success."""
         await self._request("DELETE", 204, _key_path(key_id))
+
+    async def list_usage(
+        self,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        timezone: str | None = None,
+        owner: str | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> UsagePage:
+        """Return a page of the keys, active and revoked, with their usage. Requires admin.
+
+        The range includes both days and has up to 12 months. It is the last 30 days by
+        default. The time zone is an IANA name, and UTC by default. The limit goes from 1
+        to 100, and is 50 by default. With owner, return only its keys.
+        """
+        path = _usage_path(
+            "/v1/usage",
+            from_=from_,
+            to=to,
+            timezone=timezone,
+            owner=owner,
+            limit=limit,
+            offset=offset,
+        )
+        return _usage_page(await self._request("GET", 200, path))
+
+    async def key_usage(
+        self,
+        key_id: str,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        timezone: str | None = None,
+        interval: UsageInterval | None = None,
+    ) -> KeyUsageDetail:
+        """Return the usage of a key by day, or by hour in up to 31 days. Requires admin.
+
+        The range is that of list_usage. Raises NotFoundError if there is no such key, or if
+        it was revoked more than 12 months ago.
+        """
+        path = _usage_path(
+            _key_path(key_id, "usage"), from_=from_, to=to, timezone=timezone, interval=interval
+        )
+        response = await self._request("GET", 200, path)
+        return _decode(response, TypeAdapter(KeyUsageDetail))

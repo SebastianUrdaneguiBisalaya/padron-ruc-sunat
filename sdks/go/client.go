@@ -27,7 +27,7 @@ const (
 	Write Scope = "write"
 )
 
-// Key contains public metadata for an active key.
+// Key contains the public metadata of a key.
 type Key struct {
 	// ID identifies the key for revocation.
 	ID string `json:"id"`
@@ -35,6 +35,14 @@ type Key struct {
 	Name string `json:"name"`
 	// Scope sets the key's permissions.
 	Scope Scope `json:"scope"`
+	// Owner is who uses the key, or nil if it belongs to nobody in particular.
+	Owner *string `json:"owner"`
+	// CreatedAt is nil for keys created by version 0.1.0 of the API.
+	CreatedAt *time.Time `json:"created_at"`
+	// LastUsedAt is nil if the key has not been used.
+	LastUsedAt *time.Time `json:"last_used_at"`
+	// RevokedAt is nil while the key is active.
+	RevokedAt *time.Time `json:"revoked_at"`
 }
 
 // CreatedKey includes the one-time credential.
@@ -536,9 +544,22 @@ func (c *Client) sync(ctx context.Context, method, path string, status int) (Syn
 	return result, nil
 }
 
+// KeyOption customizes a new key.
+type KeyOption func(map[string]any)
+
+// WithOwner says who uses the key, for example with a user ID of up to 100 characters, to
+// filter the usage. A key that several people share needs no owner.
+func WithOwner(owner string) KeyOption {
+	return func(input map[string]any) { input["owner"] = owner }
+}
+
 // CreateKey returns the secret once. It never retries the POST.
-func (c *Client) CreateKey(ctx context.Context, name string, scope Scope) (CreatedKey, error) {
-	body, err := json.Marshal(map[string]string{"name": name, "scope": string(scope)})
+func (c *Client) CreateKey(ctx context.Context, name string, scope Scope, opts ...KeyOption) (CreatedKey, error) {
+	input := map[string]any{"name": name, "scope": scope}
+	for _, opt := range opts {
+		opt(input)
+	}
+	body, err := json.Marshal(input)
 	if err != nil {
 		return CreatedKey{}, err
 	}
