@@ -2,8 +2,9 @@ import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useRef } from "react";
 
 import { request } from "@/lib/request";
+import { taxpayerSchema } from "@/utils/taxpayer";
 
-import { registrySchema, searchSchema, taxpayerSchema, taxpayersSchema } from "./schemas";
+import { registrySchema, searchSchema, taxpayersSchema } from "./schemas";
 
 const SECOND = 1000;
 

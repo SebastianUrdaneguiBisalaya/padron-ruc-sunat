@@ -32,7 +32,10 @@ export function createQueryClient() {
       },
     }),
     mutationCache: new MutationCache({
-      onError: showError,
+      onError: (error) => {
+        // The person cancelled it.
+        if (error.name !== "AbortError") showError(error);
+      },
       onSuccess: (_data, _variables, _result, mutation) => {
         if (mutation.meta?.success) toast.success(mutation.meta.success);
       },

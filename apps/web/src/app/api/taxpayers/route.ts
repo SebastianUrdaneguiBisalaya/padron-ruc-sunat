@@ -1,8 +1,9 @@
 import { NotFoundError } from "peru-ruc-lookup";
 
-import { PAGE_SIZE, isRuc } from "@/features/taxpayers/schemas";
+import { PAGE_SIZE } from "@/features/taxpayers/schemas";
 import { getApi } from "@/lib/api";
 import { pageOf, route } from "@/lib/route";
+import { isRuc } from "@/utils/taxpayer";
 
 /** A page of the registry, of the names with some words, or the only taxpayer with a RUC. */
 export const GET = route("platform:use", async ({ request }) => {
