@@ -1,7 +1,8 @@
 # Peruvian RUC Lookup Service
 
-Self-hosted HTTP API to look up Peruvian taxpayers, people and companies, by RUC, their
-11-digit tax identification number.
+Self-hosted service to look up Peruvian taxpayers, people and companies, by RUC, their
+11-digit tax identification number. It has an HTTP API, a web platform for your team, SDKs for
+three languages and an MCP server for AI assistants.
 
 SUNAT, the Peruvian tax authority, offers individual lookups only through a web page
 protected by Cloudflare, which is unreliable to automate. It also publishes the full
@@ -14,6 +15,8 @@ SQLite and answers lookups from your own server.
 - **Access control.** API keys with `read` or `write` scope, which you can revoke at any
   time, with an optional expiry date and limit of requests per minute.
 - **Usage per key.** Requests, errors, RUCs looked up and latency of each key, for up to 12 months.
+- **Web platform.** Your team signs in to look up one or many taxpayers, manage its API keys and
+  follow the syncs, in English or Spanish. It is optional and [under development](#web-platform).
 - **Ready to integrate.** SDKs for TypeScript, Python and Go, and an optional MCP server for
   AI assistants.
 
@@ -25,6 +28,7 @@ This is an independent project. It is not affiliated with or endorsed by SUNAT.
 - [Installation](#installation)
 - [Configuration](#configuration)
 - [API](#api)
+- [Web platform](#web-platform)
 - [SDKs](#sdks)
 - [MCP server](#mcp-server)
 - [Operation](#operation)
@@ -38,6 +42,8 @@ This is an independent project. It is not affiliated with or endorsed by SUNAT.
 
 - [Docker](https://docs.docker.com/get-docker/) with Docker Compose, on `amd64` or `arm64`.
 - Outbound HTTPS access to `www2.sunat.gob.pe` and `ghcr.io`.
+- Only for the [web platform](#web-platform): [Bun](https://bun.sh) 1.4.2, and an account of
+  [Resend](https://resend.com) or Google for the sign-in.
 - The following resources:
 
 | Resource | Measured | Recommended |
@@ -106,12 +112,12 @@ it behind a reverse proxy with HTTPS. See how to
 ## Configuration
 
 Set these variables in `.env`, then run `docker compose up -d` to apply them. Only `API_ADMIN_KEY` is
-required.
+required. The web platform has [its own variables](#variables-of-the-platform).
 
 | Variable | Default | Description |
 | --- | --- | --- |
 | `API_ADMIN_KEY` | | Owner key: at least 32 printable ASCII characters without spaces |
-| `SYNC_SCHEDULE` | `0 6 * * *` | When to sync, as a cron expression with five fields |
+| `SYNC_SCHEDULE` | `0 6 * * *` | When to sync, as a cron expression with five fields, until someone [changes it](#start-and-follow-a-sync) |
 | `SYNC_TIMEZONE` | `America/Lima` | IANA time zone of `SYNC_SCHEDULE` |
 | `SYNC_WORKERS` | `4` | Goroutines that parse the file, from 1 to 64 |
 | `DATABASE_URL` | `file:/data/padron.db` | SQLite file. In Docker, keep it in `/data`, which is the persistent volume. |
@@ -327,16 +333,15 @@ The API uses `SYNC_SCHEDULE` and `SYNC_TIMEZONE` until someone with the `write` 
 Send `{"expression":"0 6 * * *","timezone":"America/Lima"}` to `PUT /v1/syncs/schedule`.
 The response includes `next_run`. An invalid schedule returns 400 and leaves the previous one active.
 Changing the schedule keeps any running sync going. Back up `<database>.sync.db` with the other
-data files. It holds the saved schedule and all runs since this upgrade, including failed and
-unchanged runs. A restart marks interrupted runs as failed.
+data files. It holds the saved schedule and a record of each run since this upgrade, including failed
+and unchanged runs, but never a copy of the registry. A restart marks interrupted runs as failed.
 
 `GET /v1/syncs?from=2026-12-01&to=2026-12-31&limit=20&offset=0` filters by start day in Lima,
 including both dates. The response has `items` and `total`. Each item records the trigger in
 `actor`, including the name and ID of an issued key even after revocation. Only the owner key
 can send an optional `{"member":"opaque-id"}` when starting a sync.
 
-To start a sync at any other time, use a key with
-`write` scope:
+To start a sync at any other time, use a key with `write` scope:
 
 ```sh
 curl -X POST -H "Authorization: Bearer $API_KEY" http://localhost:8080/v1/syncs
@@ -414,10 +419,92 @@ events.onmessage = ({ data }) => {
 };
 ```
 
+## Web platform
+
+An optional website where a team uses the service without writing code:
+
+| Page | What it does | Who can use it |
+| --- | --- | --- |
+| Taxpayers | Look up a RUC, search by name and browse the registry | Everyone |
+| Bulk lookup | Look up to 10,000 RUCs, pasted or from a CSV file, and export the results | Everyone |
+| API keys | Create and revoke keys, and see their usage and MCP clients | Everyone, for their own keys. Administrators see all of them. |
+| Registry | Follow the syncs and see their history | Everyone. The `write` and `admin` roles also start syncs and change the schedule. |
+| Team | Invite people and assign their roles | Administrators |
+
+The interface is in English and Spanish, and shows every date in Lima time.
+
+**It is under development.** There is no Docker image yet
+([#62](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues/62)), so for now it
+runs from the source code. It also needs the API of the same source code, because version 0.1.0
+does not have all the endpoints that it uses.
+
+### Run the platform
+
+You need [Git](https://git-scm.com), [Bun](https://bun.sh) 1.4.2, Docker, and one way to
+sign in: Resend, Google or both. Node.js is not necessary, but if it is installed the platform runs on
+it, and it must be version 22.13 or later.
+
+1. Clone the repository and install the dependencies of the platform:
+
+   ```sh
+   git clone https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git
+   cd peru-ruc-lookup
+   bun install --frozen-lockfile
+   ```
+
+2. Create `.env` from `.env.example`, set `API_ADMIN_KEY` as in the [installation](#installation),
+   and build and start the API:
+
+   ```sh
+   cp .env.example .env
+   make up
+   ```
+
+3. Write the configuration of the platform in `apps/web/.env`. This example signs in with a code
+   sent by email:
+
+   ```ini
+   WEB_URL=http://localhost:3001
+   WEB_AUTH_SECRET=<the result of: openssl rand -hex 32>
+   WEB_ADMIN_EMAILS=you@example.com
+   WEB_RESEND_API_KEY=<your key of Resend>
+   WEB_EMAIL_FROM=RUC Lookup <ruc@example.com>
+   API_ADMIN_KEY=<the same one of the API>
+   ```
+
+4. Build and start it:
+
+   ```sh
+   bun run --cwd apps/web build
+   bun run --cwd apps/web start
+   ```
+
+5. Open <http://localhost:3001> and sign in with an address of `WEB_ADMIN_EMAILS`. Invite the rest
+   of the team from the "Team" page: nobody can create an account without an invitation.
+
+### Variables of the platform
+
+| Variable | Default | Description |
+| --- | --- | --- |
+| `WEB_URL` | | Required. Public address, without a path. It must use HTTPS, except on `localhost`. |
+| `WEB_AUTH_SECRET` | | Required. Signs the sessions: at least 32 characters |
+| `WEB_ADMIN_EMAILS` | | Required. Addresses that enter as administrators without an invitation, separated by commas |
+| `API_ADMIN_KEY` | | Required. The owner key of the API. It never reaches the browser. |
+| `API_URL` | `http://127.0.0.1:8080` | Address of the API |
+| `WEB_DATABASE_URL` | `file:web.db` | SQLite file with the accounts and sessions |
+| `WEB_RESEND_API_KEY` | | Key of Resend, to sign in with a code sent by email |
+| `WEB_EMAIL_FROM` | | Sender of the emails, of a domain verified in Resend. Required with `WEB_RESEND_API_KEY`. |
+| `WEB_RESEND_TEMPLATE_ID` | | Optional template of Resend, instead of the one of the platform |
+| `WEB_GOOGLE_CLIENT_ID`, `WEB_GOOGLE_CLIENT_SECRET` | | OAuth client, to sign in with Google. Its redirect URI is `<WEB_URL>/api/auth/callback/google`. |
+
+Set the variables of Resend, those of Google or both: the platform does not start without a way to
+sign in. The [guide of the platform](apps/web/README.md) explains the sign-in, and what the reverse
+proxy has to do when you publish it.
+
 ## SDKs
 
-The three SDKs offer the same operations: look up a RUC, start and follow syncs, and manage
-keys. They validate the RUC before sending it, use typed errors, and retry temporary
+The three SDKs offer the same operations: look up and search taxpayers, start, follow and schedule
+syncs, and manage keys. They validate the RUC before sending it, use typed errors, and retry temporary
 failures of requests that are safe to repeat.
 
 The examples read the key from `API_KEY` and use the default address,
@@ -558,6 +645,9 @@ cannot be recovered. They are stored apart from the registry, as SHA-256 digests
 ```sh
 docker compose cp api:/data/padron.db.keys.db ./keys-backup.db
 ```
+
+The schedule and the history of the syncs are in `/data/padron.db.sync.db`. The accounts of the web
+platform are in the file of `WEB_DATABASE_URL`: stop the platform before you copy it.
 
 **Rotate the owner key.** Change `API_ADMIN_KEY` in `.env` and run
 `docker compose up -d`. The issued keys remain valid.
