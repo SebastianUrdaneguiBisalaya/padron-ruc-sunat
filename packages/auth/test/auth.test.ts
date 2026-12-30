@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, setSystemTime, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, expect, mock, setSystemTime, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -7,6 +7,7 @@ import { DatabaseSync } from "node:sqlite";
 import { createAuth } from "../src/auth.ts";
 import type { Auth } from "../src/auth.ts";
 import type { AuthConfig } from "../src/config.ts";
+import { TeamError, isTeamError } from "../src/team.ts";
 
 const ORIGIN = "http://localhost:3001";
 const ADMIN = "ana@example.com";
@@ -21,17 +22,19 @@ let sent: Record<string, unknown>[];
 let profile: Record<string, unknown>;
 let cookies: Map<string, string>;
 const open: Auth[] = [];
+const revokeKeys = mock(async (_id: string, _allowed: string[]) => {});
 const network = spyOn(globalThis, "fetch");
 const log = spyOn(console, "error");
 
 async function start(config: Partial<AuthConfig> = { email, google }) {
-  const created = await createAuth({
+  const settings = {
     origin: ORIGIN,
     secret: "a-secret-of-at-least-32-characters",
     adminEmails: [ADMIN],
     database: path.join(folder, "web.db"),
     ...config,
-  });
+  };
+  const created = await createAuth(settings, { revokeKeys });
   open.push(created);
   return created;
 }
@@ -44,6 +47,7 @@ function jwt(claims: object) {
 
 beforeEach(async () => {
   folder = mkdtempSync(path.join(tmpdir(), "auth-"));
+  revokeKeys.mockReset();
   sent = [];
   cookies = new Map();
   log.mockImplementation(() => {});
@@ -332,4 +336,161 @@ test("a session expires, and a changed cookie is not valid", async () => {
   expect(await member()).not.toBeNull();
   setSystemTime(Date.now() + 8 * 24 * 60 * 60_000);
   expect(await member()).toBeNull();
+});
+
+async function enterAs(address: string, role: "read" | "write" | "admin") {
+  await auth.team.invite(address, role, "en");
+  cookies.clear();
+  await enterWithCode(address);
+  const entered = await member();
+  if (!entered) throw new Error(`${address} did not enter`);
+  return entered;
+}
+
+const everyone = { limit: 10, offset: 0 };
+
+test("an invited address enters with its role, and the invitation ends", async () => {
+  await auth.team.invite("Eva@Example.com", "write", "es");
+  expect(sent[0]).toMatchObject({
+    to: [STRANGER],
+    subject: "Ya puedes entrar a Consulta de RUC del Perú",
+  });
+  expect(sent[0]?.["text"]).toContain(`${ORIGIN}/sign-in?lang=es`);
+  await enterWithCode(STRANGER);
+  expect(await member()).toMatchObject({ email: STRANGER, role: "write" });
+  expect(auth.team.invitations(everyone).total).toBe(0);
+});
+
+test("an invited address can enter with Google", async () => {
+  await auth.team.invite(STRANGER, "read", "en");
+  expect(await enterWithGoogle(STRANGER)).toBe("/?lang=es");
+  expect(await member()).toMatchObject({ role: "read" });
+});
+
+test("an invitation does not work for another address", async () => {
+  await auth.team.invite(STRANGER, "read", "en");
+  expect(await enterWithGoogle("luis@example.com")).toContain("error=no_access");
+  sent = [];
+  await ask("luis@example.com");
+  expect(sent).toEqual([]);
+});
+
+test("an expired or cancelled invitation does not work, also after asking for the code", async () => {
+  await auth.team.invite(STRANGER, "read", "en");
+  await ask(STRANGER);
+  const code = lastCode();
+  const [invitation] = auth.team.invitations(everyone).items;
+  expect(invitation?.daysLeft).toBe(7);
+  auth.team.cancelInvitation(invitation?.id ?? "");
+  expect((await check(STRANGER, code)).body.code).toBe("no_access");
+
+  await auth.team.invite(STRANGER, "read", "en");
+  setSystemTime(Date.now() + 8 * 24 * 60 * 60_000);
+  expect(auth.team.invitations(everyone).items[0]?.daysLeft).toBe(0);
+  sent = [];
+  await ask(STRANGER);
+  expect(sent).toEqual([]);
+  expect(await enterWithGoogle(STRANGER)).toContain("error=no_access");
+});
+
+test("an invitation is used once: a removed person does not enter again", async () => {
+  const admin = await enterAs("luis@example.com", "admin");
+  const eva = await enterAs(STRANGER, "write");
+  await auth.team.remove(admin.id, eva.id);
+  expect(revokeKeys.mock.calls).toEqual([[eva.id, []]]);
+  expect(await member()).toBeNull();
+  sent = [];
+  await ask(STRANGER);
+  expect(sent).toEqual([]);
+  expect(await enterWithGoogle(STRANGER)).toContain("error=no_access");
+});
+
+test("a removed person loses the access even if the API does not revoke the keys", async () => {
+  const admin = await enterAs("luis@example.com", "admin");
+  const eva = await enterAs(STRANGER, "read");
+  revokeKeys.mockRejectedValueOnce(new Error("offline"));
+  await expect(auth.team.remove(admin.id, eva.id)).rejects.toThrow("keys_not_revoked");
+  expect(await member()).toBeNull();
+  await ask(STRANGER);
+  expect(await enterWithGoogle(STRANGER)).toContain("error=");
+  expect(await member()).toBeNull();
+  const listed = auth.team.members(everyone).items.find(({ id }) => id === eva.id);
+  expect(listed?.blocked).toBe(true);
+  await auth.team.remove(admin.id, eva.id);
+  expect(auth.team.members(everyone).items.map(({ id }) => id)).toEqual([admin.id]);
+});
+
+test("a new role works on the next request, and a lower one revokes the keys that it does not allow", async () => {
+  const admin = await enterAs("luis@example.com", "admin");
+  const eva = await enterAs(STRANGER, "read");
+  await auth.team.setRole(admin.id, eva.id, "write");
+  expect(revokeKeys).not.toHaveBeenCalled();
+  expect((await member())?.role).toBe("write");
+  await auth.team.setRole(admin.id, eva.id, "read");
+  expect(revokeKeys.mock.calls).toEqual([[eva.id, ["read"]]]);
+  expect((await member())?.role).toBe("read");
+});
+
+test("a role does not go down if the API does not revoke the keys", async () => {
+  const admin = await enterAs("luis@example.com", "admin");
+  const eva = await enterAs(STRANGER, "write");
+  revokeKeys.mockRejectedValueOnce(new Error("offline"));
+  await expect(auth.team.setRole(admin.id, eva.id, "read")).rejects.toThrow("keys_not_revoked");
+  expect((await member())?.role).toBe("write");
+});
+
+test("there is always an administrator, even if two remove each other at the same time", async () => {
+  const luis = await enterAs("luis@example.com", "admin");
+  const eva = await enterAs(STRANGER, "admin");
+  await expect(auth.team.remove(luis.id, luis.id)).rejects.toThrow("yourself");
+  const results = await Promise.allSettled([
+    auth.team.remove(luis.id, eva.id),
+    auth.team.remove(eva.id, luis.id),
+  ]);
+  expect(results.map(({ status }) => status)).toEqual(["fulfilled", "rejected"]);
+  await expect(auth.team.setRole("other", luis.id, "read")).rejects.toThrow("last_admin");
+});
+
+test("the administrators of the configuration do not change", async () => {
+  await enterWithCode(ADMIN);
+  const ana = await member();
+  const luis = await enterAs("luis@example.com", "admin");
+  await expect(auth.team.remove(luis.id, ana?.id ?? "")).rejects.toThrow("configured_admin");
+  await expect(auth.team.setRole(luis.id, ana?.id ?? "", "read")).rejects.toThrow(
+    "configured_admin",
+  );
+  await expect(auth.team.invite(ADMIN, "read", "en")).rejects.toThrow("already_member");
+});
+
+test("the people and the invitations have pages", async () => {
+  for (const name of ["c", "a", "b"]) {
+    // oxlint-disable-next-line no-await-in-loop -- one after another
+    await auth.team.invite(`${name}@example.com`, "read", "en");
+  }
+  await auth.team.invite("A@example.com", "write", "en");
+  const page = auth.team.invitations({ limit: 2, offset: 1 });
+  expect(page.total).toBe(3);
+  expect(page.items.map(({ email: address }) => address)).toEqual([
+    "b@example.com",
+    "c@example.com",
+  ]);
+  expect(auth.team.invitations({ limit: 1, offset: 0 }).items[0]?.role).toBe("write");
+});
+
+test("without emails, or if they fail, the invitation is valid", async () => {
+  network.mockImplementation(
+    Object.assign(async () => new Response(null, { status: 401 }), { preconnect: () => {} }),
+  );
+  await expect(auth.team.invite(STRANGER, "read", "en")).rejects.toThrow("email_not_sent");
+  await Bun.sleep(5);
+  auth = await start({ google });
+  await auth.team.invite("luis@example.com", "read", "en");
+  expect(auth.team.invitations(everyone).total).toBe(2);
+});
+
+test("an error of the team is recognised even if it comes from another copy of the code", () => {
+  const copy = Object.assign(new Error("copy"), { name: "TeamError", code: "last_admin" });
+  expect(isTeamError(copy)).toBe(true);
+  expect(isTeamError(new TeamError("yourself"))).toBe(true);
+  expect(isTeamError(Object.assign(new Error("other"), { code: "last_admin" }))).toBe(false);
 });

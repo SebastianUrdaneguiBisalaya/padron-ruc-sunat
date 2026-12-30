@@ -12,7 +12,9 @@
     "plugins": [{ "name": "next" }],
     "paths": {
       "@/*": ["./src/*"],
-      "@peru-ruc-lookup/ui/*": ["../../packages/ui/src/*"]
+      "@peru-ruc-lookup/ui/*": ["../../packages/ui/src/*"],
+      // The source of the SDK, so that nothing has to be built first.
+      "peru-ruc-lookup": ["../../sdks/typescript/src/index.ts"]
     }
   },
   "include": [

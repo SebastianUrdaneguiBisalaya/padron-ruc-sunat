@@ -164,7 +164,7 @@ Go:
 
 - `src/features` has one folder per feature, with everything that only it uses. Pages in `src/app` only join them. What several features share goes to `src/components`, `src/providers`, `src/lib` or `src/utils`; a feature never imports from another one.
 - The components, colours and fonts come from `packages/ui`, a shadcn/ui package with the preset `buFz2Se`. Use its colour names, such as `bg-background` and `text-muted-foreground`, and never fixed colours, so that the light and dark themes work.
-- The URL holds the state of a view: the language, the page of a table, its filters, order and search. Read and change it with `nuqs`, never with `useState`, so that a link or a reload shows the same view. Use `shallow: false` when the server has to answer the change. Never put secrets or personal data in the URL.
+- The URL holds the state of a view: the language, the open tab, the page of a table, its filters, order and search. Read and change it with `nuqs`, never with `useState`, so that a link or a reload shows the same view. Use `shallow: false` when the server has to answer the change. Never put secrets or personal data in the URL.
 - The language is `?lang=en` or `?lang=es`. `src/proxy.ts` adds it when it is missing and shows the page of `src/app/[lang]`. Server components get it from `params`, and client components from `useLang`.
 - Every text exists in English and Spanish, in `packages/i18n/src/web`, one file per feature, written with `defineTexts`. Numbers and dates use its helpers.
 - It runs on port 3001 in development, next to the landing page and the MCP server.
@@ -172,13 +172,19 @@ Go:
 - **Design.** The approved one is described in #65, and the issue of each page names its screens. It is minimalist and rectangular. States use the `status-*` colours of `packages/ui` (`success`, `progress`, `warning`, `problem`, `neutral`), each with `-soft` for the background and `-mark` for the square, always next to a text.
 - **Logos of other companies** come from `@ridemountainpig/svgl-react`. The rest of the icons come from `lucide-react`.
 - **Results.** `createQueryClient` shows a toast for every failed query or operation, so a view never handles API errors by itself. An operation that creates, changes or deletes something declares its success text in `meta.success`. Give each new type of error its text in `src/components/error-text.tsx`.
-- **Sessions.** Every page except the sign-in, and every internal route, calls `requireMember`, because a layout does not run on every navigation. A test checks it.
+- **One table per view.** When a page has several lists, each one goes in its own tab.
+- **Lists** use the views of `src/components`: `Pager`, `ListLoading`, `ListEmpty` and `ListFailed`. On phones they hide the columns that matter less.
+- **Sessions and permissions.** Every page except the sign-in calls `requireMember`, because a layout does not run on every navigation, and every internal route is made with `route`. Both need a permission of `packages/auth/src/roles.ts`, the only place that says what each role can do. A test checks that no page or route is left out.
+- **Calls to the API** go through the internal routes, with `getApi` on the server. The browser uses `request`, which checks the answers. The owner key never leaves the server.
 - After any change to the interface, look at it in the browser, on a computer and on a phone, with both themes.
 
 ### Sign-in
 
 - `packages/auth` hides Better Auth: `apps/web` only knows `createAuth` and the functions of `./client`. Only the routes in use are open.
-- Nobody creates an account by themselves. `WEB_ADMIN_EMAILS` enter as administrators, and the rest need an invitation.
+- Nobody creates an account by themselves. `WEB_ADMIN_EMAILS` enter as administrators, and the rest need an invitation, which lasts 7 days and ends when they enter.
+- The link of an invitation has no secret. What lets a person in is proving that the invited address is theirs, so forwarding the link is useless.
+- The owner of an API key is the ID of the member. Lowering a role revokes the keys that it does not allow, and removing a person revokes all of them. A removed person loses the access first, even if the API does not answer. Everything that changes the keys of a member runs inside `team.exclusive`.
+- Next.js loads the packages several times, so recognise the errors of `packages/auth` with functions such as `isTeamError`, never with `instanceof` on the server.
 - Each address uses one method, the one of its first sign-in, and the other one is rejected. If the deployment disables that method, the address changes to the one that is left.
 - An answer never tells whether an address has access, before its owner proves that it is theirs. The email is sent in the background for the same reason.
 - Codes have 6 digits, last 10 minutes, work once and allow 3 attempts. Only their HMAC is stored. Each address can ask for 5 in 15 minutes from any IP address, because the header with the IP address can be false without a proxy.

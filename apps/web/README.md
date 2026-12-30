@@ -18,12 +18,15 @@ WEB_AUTH_SECRET=      # openssl rand -hex 32
 WEB_ADMIN_EMAILS=you@example.com
 WEB_RESEND_API_KEY=   # and WEB_EMAIL_FROM, or the two variables of Google
 WEB_EMAIL_FROM=
+API_ADMIN_KEY=        # the one of the API
 ```
 
 ## Sign-in
 
+The platform needs the API (`make dev-api`), at `API_URL` (`http://127.0.0.1:8080` by default).
+
 There is no free registration: the addresses in `WEB_ADMIN_EMAILS` enter as administrators, and
-nobody else does yet. Enable one method or both. The platform does not start without one.
+they invite the rest from the "Team" page. Enable one method or both. The platform does not start without one.
 
 | Method | Variables |
 | --- | --- |

@@ -7,6 +7,6 @@ import { requireMember } from "@/lib/auth";
 export default async function Page({ params }: PageProps<"/[lang]">) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
-  await requireMember(lang);
+  await requireMember(lang, "platform:use");
   return <Home lang={lang} />;
 }
