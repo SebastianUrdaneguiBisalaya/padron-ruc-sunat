@@ -51,6 +51,30 @@ export interface Taxpayer {
   kilometer: string | null;
 }
 
+const pageSchema = z
+  .object({
+    items: z.array(taxpayerSchema),
+    count: z.int().nonnegative(),
+    total: z.int().nonnegative(),
+  })
+  .refine((page) => page.count === page.items.length);
+/** Part of the registry, in ascending RUC order. */
+export interface TaxpayerPage {
+  items: Taxpayer[];
+  /** Number of items in this page. */
+  count: number;
+  /** Number of taxpayers in the registry. */
+  total: number;
+}
+export interface ListTaxpayersOptions {
+  /** Items per page, from 1 to 100. Default: 50. */
+  limit?: number;
+  /** Taxpayers to skip. A deep offset is slow. It cannot be combined with `after`. */
+  offset?: number;
+  /** Return only greater RUCs. The fast way to read the whole registry. */
+  after?: string;
+}
+
 const progressSchema = z
   .object({
     stage: z.enum(["downloading", "verifying", "loading", "indexing"]),
@@ -250,6 +274,26 @@ export class Client {
     const data = await this.#request("GET", "/v1/ruc/" + ruc, 200, signal);
     const result = taxpayerSchema.safeParse(data);
     if (!result.success || result.data.ruc !== ruc) throw new APIError(200);
+    return result.data;
+  }
+
+  /**
+   * Returns a page of the registry in ascending RUC order. Fails with InvalidRUCError if
+   * `after` is malformed, and with the code `invalid_query` if another option is not valid.
+   */
+  async listTaxpayers(
+    options: ListTaxpayersOptions = {},
+    signal?: AbortSignal,
+  ): Promise<TaxpayerPage> {
+    const { limit, offset, after } = options;
+    if (after !== undefined && !rucSchema.safeParse(after).success) throw new InvalidRUCError();
+    const query = new URLSearchParams();
+    for (const [name, value] of Object.entries({ limit, offset, after })) {
+      if (value !== undefined) query.set(name, String(value));
+    }
+    const path = query.size ? "/v1/ruc?" + String(query) : "/v1/ruc";
+    const result = pageSchema.safeParse(await this.#request("GET", path, 200, signal));
+    if (!result.success) throw new APIError(200);
     return result.data;
   }
 

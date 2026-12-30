@@ -63,6 +63,7 @@ Every method takes a `context.Context` first.
 | Method | Scope | Result |
 | --- | --- | --- |
 | `Lookup(ctx, ruc)` | `Read` | The taxpayer |
+| `ListTaxpayers(ctx, opts)` | `Read` | A page of the registry, with its `Items`, `Count` and `Total` |
 | `LatestSync(ctx)` | `Read` | The state of the running or most recent sync |
 | `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
 | `StartSync(ctx)` | `Write` | The state of the sync that was started in the background |
@@ -79,6 +80,29 @@ Every value is text, exactly as SUNAT publishes it. `RUC`, `Name` and `Status` a
 value. The other fields are pointers, and are `nil` when the registry has no value:
 `Condition`, `Ubigeo`, `StreetType`, `StreetName`, `ZoneCode`, `ZoneType`, `Number`,
 `Interior`, `Lot`, `Apartment`, `Block` and `Kilometer`.
+
+### List the registry
+
+`ListTaxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
+Use `Offset` to jump to a page. To read the whole registry, pass in `After` the last RUC of the
+previous page, because a deep offset is slow:
+
+```go
+opts := peruruc.ListOptions{Limit: 100}
+for {
+	page, err := client.ListTaxpayers(ctx, opts)
+	if err != nil {
+		return err
+	}
+	if page.Count == 0 {
+		return nil
+	}
+	for _, taxpayer := range page.Items {
+		fmt.Println(taxpayer.RUC, taxpayer.Name)
+	}
+	opts.After = page.Items[page.Count-1].RUC
+}
+```
 
 ### Follow a sync
 

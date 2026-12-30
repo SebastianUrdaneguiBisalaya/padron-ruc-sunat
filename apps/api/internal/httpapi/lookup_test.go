@@ -3,6 +3,7 @@ package httpapi
 import (
 	"database/sql"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -100,7 +101,7 @@ func TestAPIErrors(t *testing.T) {
 	for _, token := range []string{"", "bad", ownerKey} {
 		check("GET", "/unknown", token, "", 404, "route_not_found")
 	}
-	for path, allow := range map[string]string{lookupPath: "GET, HEAD", "/healthz": "GET, HEAD", "/v1/keys": "GET, HEAD, POST", "/v1/keys/id": "DELETE"} {
+	for path, allow := range map[string]string{lookupPath: "GET, HEAD", "/v1/ruc": "GET, HEAD", "/healthz": "GET, HEAD", "/v1/keys": "GET, HEAD, POST", "/v1/keys/id": "DELETE"} {
 		if check("PUT", path, "", "", 405, "method_not_allowed").Header().Get("Allow") != allow {
 			t.Errorf("wrong Allow for %s", path)
 		}
@@ -113,17 +114,67 @@ func TestAPIErrors(t *testing.T) {
 		check("GET", "/v1/ruc/"+ruc, "bad", "", 401, "unauthorized")
 		check("GET", "/v1/ruc/"+ruc, read, "", 400, "invalid_ruc")
 	}
+	check("GET", "/v1/ruc", "", "", 401, "unauthorized")
+	check("GET", "/v1/ruc", read, "", 503, "no_data")
+	for _, query := range []string{"limit=0", "limit=101", "limit=x", "limit=", "limit=1&limit=2", "offset=-1", "offset=1.5", "offset=99999999999999999999", "offset=0&after=00123456789", "limit=%zz"} {
+		check("GET", "/v1/ruc?"+query, read, "", 400, "invalid_query")
+	}
+	for _, query := range []string{"after=", "after=123", "after=0012345678x", "after=00123456789&after=00123456789"} {
+		check("GET", "/v1/ruc?"+query, read, "", 400, "invalid_ruc")
+	}
 	if check("GET", lookupPath, read, "", 503, "no_data").Header().Get("Retry-After") != "120" {
 		t.Error("missing retry delay")
 	}
 	loadRow(t, registry, padron.Taxpayer{RUC: "11111111111", Name: "Other", Status: "ACTIVO"})
 	check("GET", lookupPath, "", "", 401, "unauthorized")
 	check("GET", lookupPath, read, "", 404, "ruc_not_found")
+	check("GET", "/v1/ruc/", read, "", 404, "route_not_found")
 	if err := registry.Close(); err != nil {
 		t.Fatal(err)
 	}
 	if w := check("GET", lookupPath, read, "", 500, "internal_error"); !strings.Contains(w.Body.String(), `"Internal server error."`) {
 		t.Error("unexpected internal error details")
+	}
+}
+
+func TestListTaxpayers(t *testing.T) {
+	router, registry, _ := setupRouter(t)
+	err := registry.Load(t.Context(), func(yield func(padron.Taxpayer) error) error {
+		for i := 119; i >= 0; i-- {
+			if err := yield(padron.Taxpayer{RUC: fmt.Sprintf("%011d", i), Name: "Example", Status: "ACTIVO"}); err != nil {
+				return err
+			}
+		}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		query        string
+		first, count int
+	}{
+		{"", 0, 50},
+		{"?limit=100", 0, 100},
+		{"?limit=100&offset=100", 100, 20},
+		{"?offset=120", 0, 0},
+		{"?limit=2&after=00000000099", 100, 2},
+	} {
+		w := request(router, "GET", "/v1/ruc"+tt.query, ownerKey, "")
+		var got struct {
+			Items []map[string]any
+			Count int
+			Total int
+		}
+		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &got) != nil || got.Items == nil || got.Count != tt.count || len(got.Items) != tt.count || got.Total != 120 {
+			t.Errorf("%q: %d %s", tt.query, w.Code, w.Body)
+			continue
+		}
+		for i, item := range got.Items {
+			if item["ruc"] != fmt.Sprintf("%011d", tt.first+i) || len(item) != 15 {
+				t.Errorf("%q: item %d = %v", tt.query, i, item)
+			}
+		}
 	}
 }
 

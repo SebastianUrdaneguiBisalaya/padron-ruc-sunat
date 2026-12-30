@@ -8,6 +8,7 @@ from collections.abc import AsyncGenerator, Generator
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
+from urllib.parse import urlencode
 
 import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
@@ -41,10 +42,39 @@ class Taxpayer(BaseModel):
     kilometer: str | None
 
 
+class TaxpayerPage(BaseModel):
+    """Part of the registry, in ascending RUC order."""
+
+    items: list[Taxpayer]
+    count: int = Field(ge=0)
+    """Number of items in this page."""
+    total: int = Field(ge=0)
+    """Number of taxpayers in the registry."""
+
+
 def _lookup_path(ruc: str) -> str:
     if not isinstance(ruc, str) or not re.fullmatch(r"[0-9]{11}", ruc):
         raise InvalidRUCError("Invalid RUC")
     return "/v1/ruc/" + ruc
+
+
+def _list_path(limit: int | None, offset: int | None, after: str | None) -> str:
+    query: dict[str, int | str] = {}
+    if limit is not None:
+        query["limit"] = limit
+    if offset is not None:
+        query["offset"] = offset
+    if after is not None:
+        _lookup_path(after)  # rejects a malformed RUC
+        query["after"] = after
+    return "/v1/ruc" + ("?" + urlencode(query) if query else "")
+
+
+def _page(response: httpx.Response) -> TaxpayerPage:
+    page = _decode(response, TypeAdapter(TaxpayerPage))
+    if page.count != len(page.items):
+        raise _response_error(response)
+    return page
 
 
 def _taxpayer(response: httpx.Response, ruc: str) -> Taxpayer:
@@ -281,6 +311,18 @@ class Client:
         response = self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
 
+    def list_taxpayers(
+        self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
+    ) -> TaxpayerPage:
+        """Return a page of the registry in ascending RUC order.
+
+        The limit goes from 1 to 100, and is 50 by default. A deep offset is slow: to read
+        the whole registry, pass in after the last RUC of the previous page. Offset and
+        after cannot be combined. Raises InvalidRUCError if after is malformed.
+        """
+        response = self._request("GET", 200, _list_path(limit, offset, after))
+        return _page(response)
+
     def start_sync(self) -> Sync:
         """Start a sync in the background. Fails with status 409 if one is running."""
         response = self._request("POST", 202, "/v1/syncs")
@@ -413,6 +455,18 @@ class AsyncClient:
         """Look up eleven ASCII digits. Raises NotFoundError for an absent RUC."""
         response = await self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
+
+    async def list_taxpayers(
+        self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
+    ) -> TaxpayerPage:
+        """Return a page of the registry in ascending RUC order.
+
+        The limit goes from 1 to 100, and is 50 by default. A deep offset is slow: to read
+        the whole registry, pass in after the last RUC of the previous page. Offset and
+        after cannot be combined. Raises InvalidRUCError if after is malformed.
+        """
+        response = await self._request("GET", 200, _list_path(limit, offset, after))
+        return _page(response)
 
     async def start_sync(self) -> Sync:
         """Start a sync in the background. Fails with status 409 if one is running."""

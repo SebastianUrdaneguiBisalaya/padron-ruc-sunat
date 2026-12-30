@@ -11,6 +11,7 @@ import (
 	"iter"
 	"math/rand/v2"
 	"net/http"
+	"net/url"
 	"strconv"
 	"strings"
 	"time"
@@ -129,7 +130,7 @@ type Taxpayer struct {
 // It returns ErrInvalidRUC for malformed input and matches ErrNotFound
 // when the registry has no entry for the RUC.
 func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
-	if len(ruc) != 11 || strings.Trim(ruc, "0123456789") != "" {
+	if !validRUC(ruc) {
 		return Taxpayer{}, ErrInvalidRUC
 	}
 	var data json.RawMessage
@@ -137,24 +138,94 @@ func (c *Client) Lookup(ctx context.Context, ruc string) (Taxpayer, error) {
 		return Taxpayer{}, err
 	}
 	var taxpayer Taxpayer
-	if json.Unmarshal(data, &taxpayer) != nil || taxpayer.RUC != ruc || taxpayer.Name == "" || taxpayer.Status == "" {
+	if !taxpayer.decode(data) || taxpayer.RUC != ruc {
 		return Taxpayer{}, &APIError{Status: 200}
 	}
+	return taxpayer, nil
+}
+
+func validRUC(ruc string) bool {
+	return len(ruc) == 11 && strings.Trim(ruc, "0123456789") == ""
+}
+
+func (t *Taxpayer) decode(data []byte) bool {
 	// A missing property is invalid even when its value may be null.
 	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(data, &fields); err != nil {
-		return Taxpayer{}, &APIError{Status: 200}
+	if json.Unmarshal(data, t) != nil || json.Unmarshal(data, &fields) != nil ||
+		!validRUC(t.RUC) || t.Name == "" || t.Status == "" {
+		return false
 	}
 	for _, field := range []string{
-		"ruc", "name", "status", "condition", "ubigeo", "street_type", "street_name",
-		"zone_code", "zone_type",
+		"condition", "ubigeo", "street_type", "street_name", "zone_code", "zone_type",
 		"number", "interior", "lot", "apartment", "block", "kilometer",
 	} {
 		if fields[field] == nil {
-			return Taxpayer{}, &APIError{Status: 200}
+			return false
 		}
 	}
-	return taxpayer, nil
+	return true
+}
+
+// ListOptions selects a page of the registry. The zero value is the first page.
+type ListOptions struct {
+	// Limit is the number of items per page, from 1 to 100. Zero means 50.
+	Limit int
+	// Offset is how many taxpayers to skip. A deep offset is slow. It cannot be
+	// combined with After.
+	Offset int
+	// After, if not empty, returns only greater RUCs. It is the fast way to read the
+	// whole registry.
+	After string
+}
+
+// TaxpayerPage is part of the registry, in ascending RUC order.
+type TaxpayerPage struct {
+	// Items are the taxpayers of this page.
+	Items []Taxpayer
+	// Count is the number of items in this page.
+	Count int
+	// Total is the number of taxpayers in the registry.
+	Total int
+}
+
+// ListTaxpayers returns a page of the registry. It returns ErrInvalidRUC if After is
+// malformed, and an APIError with the code invalid_query for other invalid options.
+func (c *Client) ListTaxpayers(ctx context.Context, opts ListOptions) (TaxpayerPage, error) {
+	query := url.Values{}
+	if opts.Limit != 0 {
+		query.Set("limit", strconv.Itoa(opts.Limit))
+	}
+	if opts.Offset != 0 {
+		query.Set("offset", strconv.Itoa(opts.Offset))
+	}
+	if opts.After != "" {
+		if !validRUC(opts.After) {
+			return TaxpayerPage{}, ErrInvalidRUC
+		}
+		query.Set("after", opts.After)
+	}
+	path := "/v1/ruc"
+	if len(query) > 0 {
+		path += "?" + query.Encode()
+	}
+	var body struct {
+		Items []json.RawMessage `json:"items"`
+		Count *int              `json:"count"`
+		Total *int              `json:"total"`
+	}
+	if err := c.do(ctx, "GET", path, nil, 200, &body); err != nil {
+		return TaxpayerPage{}, err
+	}
+	if body.Items == nil || body.Count == nil || body.Total == nil || *body.Count != len(body.Items) || *body.Total < 0 {
+		return TaxpayerPage{}, &APIError{Status: 200}
+	}
+	page := TaxpayerPage{Items: make([]Taxpayer, len(body.Items)), Count: *body.Count, Total: *body.Total}
+	for i, item := range body.Items {
+		if !page.Items[i].decode(item) {
+			return TaxpayerPage{}, &APIError{Status: 200}
+		}
+	}
+	return page, nil
 }
 
 // SyncStatus is the stage or the outcome of a sync.

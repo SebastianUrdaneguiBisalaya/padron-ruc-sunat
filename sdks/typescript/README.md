@@ -45,6 +45,7 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | Method | Scope | Result |
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
+| `listTaxpayers({ limit, offset, after })` | `read` | A page of the registry, with its `items`, `count` and `total` |
 | `latestSync()` | `read` | The state of the running or most recent sync |
 | `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
 | `startSync()` | `write` | The state of the sync that was started in the background |
@@ -63,6 +64,21 @@ value. The other fields are `null` when the registry has none: `condition`, `ubi
 `apartment`, `block` and `kilometer`.
 
 Pass the RUC as a string to keep its leading zeros.
+
+### List the registry
+
+`listTaxpayers` returns taxpayers in ascending RUC order, 50 per page by default and up to 100.
+Use `offset` to jump to a page. To read the whole registry, pass in `after` the last RUC of the
+previous page, because a deep offset is slow:
+
+```ts
+let page = await client.listTaxpayers({ limit: 100 });
+while (page.count > 0) {
+  for (const taxpayer of page.items) console.log(taxpayer.ruc, taxpayer.name);
+  const after = page.items.at(-1)?.ruc ?? "";
+  page = await client.listTaxpayers({ limit: 100, after });
+}
+```
 
 ### Follow a sync
 

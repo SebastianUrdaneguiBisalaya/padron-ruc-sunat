@@ -1,0 +1,132 @@
+package httpapi
+
+import (
+	"database/sql"
+	"errors"
+	"net/http"
+	"net/url"
+	"strconv"
+
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/padron"
+	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/storage"
+)
+
+const (
+	defaultLimit = 50
+	maxLimit     = 100
+	rucRule      = "len=11,number"
+)
+
+type taxpayerBody struct {
+	RUC        string  `json:"ruc"`
+	Name       string  `json:"name"`
+	Status     string  `json:"status"`
+	Condition  *string `json:"condition"`
+	Ubigeo     *string `json:"ubigeo"`
+	StreetType *string `json:"street_type"`
+	StreetName *string `json:"street_name"`
+	ZoneCode   *string `json:"zone_code"`
+	ZoneType   *string `json:"zone_type"`
+	Number     *string `json:"number"`
+	Interior   *string `json:"interior"`
+	Lot        *string `json:"lot"`
+	Apartment  *string `json:"apartment"`
+	Block      *string `json:"block"`
+	Kilometer  *string `json:"kilometer"`
+}
+
+func newTaxpayerBody(t padron.Taxpayer) taxpayerBody {
+	return taxpayerBody{
+		RUC:        t.RUC,
+		Name:       t.Name,
+		Status:     t.Status,
+		Condition:  nullable(t.Condition),
+		Ubigeo:     nullable(t.Ubigeo),
+		StreetType: nullable(t.StreetType),
+		StreetName: nullable(t.StreetName),
+		ZoneCode:   nullable(t.ZoneCode),
+		ZoneType:   nullable(t.ZoneType),
+		Number:     nullable(t.Number),
+		Interior:   nullable(t.Interior),
+		Lot:        nullable(t.Lot),
+		Apartment:  nullable(t.Apartment),
+		Block:      nullable(t.Block),
+		Kilometer:  nullable(t.Kilometer),
+	}
+}
+
+func nullable(s sql.NullString) *string {
+	if !s.Valid {
+		return nil
+	}
+	return &s.String
+}
+
+func (a api) lookup(w http.ResponseWriter, r *http.Request) {
+	ruc := r.PathValue("ruc")
+	if a.validate.Var(ruc, rucRule) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_ruc", "RUC must contain exactly 11 ASCII digits.")
+		return
+	}
+	row, err := a.registry.Lookup(r.Context(), ruc)
+	if err != nil {
+		registryError(w, r, err)
+		return
+	}
+	writeJSON(w, http.StatusOK, newTaxpayerBody(row))
+}
+
+func (a api) listTaxpayers(w http.ResponseWriter, r *http.Request) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	limit, validLimit := queryInt(query, "limit", defaultLimit)
+	offset, validOffset := queryInt(query, "offset", 0)
+	if err != nil || !validLimit || !validOffset || limit < 1 || limit > maxLimit || offset < 0 {
+		writeError(w, http.StatusBadRequest, "invalid_query", "Expected a limit from 1 to 100 and an offset of 0 or more.")
+		return
+	}
+	if query.Has("after") {
+		if query.Has("offset") {
+			writeError(w, http.StatusBadRequest, "invalid_query", "Use either after or offset.")
+			return
+		}
+		if len(query["after"]) != 1 || a.validate.Var(query.Get("after"), rucRule) != nil {
+			writeError(w, http.StatusBadRequest, "invalid_ruc", "The RUC in after must contain exactly 11 ASCII digits.")
+			return
+		}
+	}
+	page, err := a.registry.List(r.Context(), limit, offset, query.Get("after"))
+	if err != nil {
+		registryError(w, r, err)
+		return
+	}
+	items := make([]taxpayerBody, len(page.Items))
+	for i, row := range page.Items {
+		items[i] = newTaxpayerBody(row)
+	}
+	writeJSON(w, http.StatusOK, struct {
+		Items []taxpayerBody `json:"items"`
+		Count int            `json:"count"`
+		Total int            `json:"total"`
+	}{items, len(items), page.Total})
+}
+
+// queryInt reads an optional parameter, which must be a number and appear once.
+func queryInt(query url.Values, name string, fallback int) (int, bool) {
+	if !query.Has(name) {
+		return fallback, true
+	}
+	n, err := strconv.Atoi(query.Get(name))
+	return n, err == nil && len(query[name]) == 1
+}
+
+func registryError(w http.ResponseWriter, r *http.Request, err error) {
+	switch {
+	case errors.Is(err, storage.ErrNoData):
+		w.Header().Set("Retry-After", "120")
+		writeError(w, http.StatusServiceUnavailable, "no_data", "The registry has not been loaded yet.")
+	case errors.Is(err, storage.ErrNotFound):
+		writeError(w, http.StatusNotFound, "ruc_not_found", "RUC not found.")
+	default:
+		internalError(w, r, err)
+	}
+}
