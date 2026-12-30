@@ -37,6 +37,10 @@ type Key struct {
 	Scope Scope `json:"scope"`
 	// Owner is who uses the key, or nil if it belongs to nobody in particular.
 	Owner *string `json:"owner"`
+	// RequestsPerMinute is nil without a limit.
+	RequestsPerMinute *int `json:"requests_per_minute"`
+	// ExpiresAt is nil if the key does not expire.
+	ExpiresAt *time.Time `json:"expires_at"`
 	// CreatedAt is nil for keys created by version 0.1.0 of the API.
 	CreatedAt *time.Time `json:"created_at"`
 	// LastUsedAt is nil if the key has not been used.
@@ -553,6 +557,17 @@ func WithOwner(owner string) KeyOption {
 	return func(input map[string]any) { input["owner"] = owner }
 }
 
+// WithRequestsPerMinute limits the key, up to 1000000. Over the limit it gets HTTP 429. By
+// default there is no limit.
+func WithRequestsPerMinute(limit int) KeyOption {
+	return func(input map[string]any) { input["requests_per_minute"] = limit }
+}
+
+// WithExpiry sets when the key stops working. By default it does not expire.
+func WithExpiry(at time.Time) KeyOption {
+	return func(input map[string]any) { input["expires_at"] = at }
+}
+
 // CreateKey returns the secret once. It never retries the POST.
 func (c *Client) CreateKey(ctx context.Context, name string, scope Scope, opts ...KeyOption) (CreatedKey, error) {
 	input := map[string]any{"name": name, "scope": scope}
@@ -573,7 +588,7 @@ func (c *Client) CreateKey(ctx context.Context, name string, scope Scope, opts .
 	return result, nil
 }
 
-// ListKeys returns active keys without secrets.
+// ListKeys returns the keys that are not revoked, without secrets.
 func (c *Client) ListKeys(ctx context.Context) ([]Key, error) {
 	var list []Key
 	if err := c.do(ctx, "GET", "/v1/keys", nil, 200, &list); err != nil {

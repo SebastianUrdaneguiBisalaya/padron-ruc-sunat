@@ -51,7 +51,7 @@ func TestSyncs(t *testing.T) {
 	router := NewRouter(store, registry, syncs)
 	tokens := map[keys.Scope]string{keys.Admin: ownerKey}
 	for _, scope := range []keys.Scope{keys.Read, keys.Write} {
-		_, secret, err := store.Create(t.Context(), "test", scope, "")
+		_, secret, err := store.Create(t.Context(), keys.Key{Name: "test", Scope: scope})
 		if err != nil {
 			t.Fatal(err)
 		}

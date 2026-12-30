@@ -11,7 +11,8 @@ SQLite and answers lookups from your own server.
 - **Independent lookups.** Once the registry is loaded, lookups do not depend on SUNAT.
 - **Safe updates.** Each sync loads the new registry separately. The current data keeps
   answering lookups until the new data is complete, and stays in use if the sync fails.
-- **Access control.** API keys with `read` or `write` scope, which you can revoke at any time.
+- **Access control.** API keys with `read` or `write` scope, which you can revoke at any
+  time, with an optional expiry date and limit of requests per minute.
 - **Usage per key.** Requests, errors, RUCs looked up and latency of each key, for up to 12 months.
 - **Ready to integrate.** SDKs for TypeScript, Python and Go, and an optional MCP server for
   AI assistants.
@@ -137,8 +138,8 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
 | `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
-| `POST /v1/keys` | Owner key | Create a key |
-| `GET /v1/keys` | Owner key | List the active keys, without their secrets |
+| `POST /v1/keys` | Owner key | Create a key, with an optional [owner](#see-the-usage-of-each-key), [limit and expiry](#limit-a-key) |
+| `GET /v1/keys` | Owner key | List the keys that are not revoked, without their secrets |
 | `DELETE /v1/keys/{id}` | Owner key | Revoke a key, effective on the next request |
 | `GET /v1/usage` | Owner key | List the keys with their usage |
 | `GET /v1/usage/{id}` | Owner key | Get the usage of a key over time |
@@ -224,6 +225,31 @@ and punctuation:
   `LOPEZ`. A shorter one matches only the whole word.
 - Initials count as one word, so `SAC` and `S.A.C.` give the same results.
 
+### Limit a key
+
+By default a key has no limit and does not expire. To change that, add these fields when you
+create it with `POST /v1/keys`:
+
+```json
+{
+  "name": "billing",
+  "scope": "read",
+  "requests_per_minute": 60,
+  "expires_at": "2027-12-31T23:59:59-05:00"
+}
+```
+
+- Over its limit, a key gets HTTP 429, and `Retry-After` says how many seconds to wait. The SDKs
+  wait and try again, unless the wait is longer than their timeout.
+- A key can use its whole limit at once, and then recovers it little by little: with 60 requests
+  per minute, one each second. A key that rests can therefore exceed the limit in its first
+  minute, up to twice.
+- The limit applies to lookups, lists, searches and sync starts. A lookup of several RUCs is one
+  request.
+- The limits are counted in memory, so they start again when the API restarts.
+- An expired key gets HTTP 401 from that moment, and stays in the list until you revoke it.
+- The owner key has no limit and does not expire.
+
 ### See the usage of each key
 
 `GET /v1/usage` returns the active and revoked keys, in pages, with their usage between two days:
@@ -282,11 +308,12 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 | --- | --- | --- |
 | 400 | `invalid_ruc` | The RUC does not have exactly 11 digits |
 | 400 | `invalid_query` | `limit`, `offset` or `search` is not valid, or `offset` was sent with `after`. In the usage, a date, the range, the time zone or another parameter is not valid. |
-| 401 | `unauthorized` | The key is missing, unknown or revoked |
+| 401 | `unauthorized` | The key is missing, unknown, revoked or expired |
 | 403 | `forbidden` | The key does not have the required scope |
 | 404 | `ruc_not_found` | The RUC is not in the registry |
 | 404 | `key_not_found` | The key of the usage does not exist, or was revoked more than 12 months ago |
 | 409 | `sync_running` | A sync is already running |
+| 429 | `rate_limited` | The key has reached its limit. `Retry-After` says how long to wait. |
 | 503 | `no_data` | The registry has not been loaded yet. `Retry-After` says how long to wait. |
 | 503 | `search_unavailable` | Version 0.1.0 loaded the registry, without an index of names. The sync that starts with the new version adds it; the other lookups work meanwhile. |
 

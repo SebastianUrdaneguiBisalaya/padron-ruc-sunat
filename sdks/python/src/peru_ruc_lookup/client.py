@@ -5,7 +5,7 @@ import random
 import re
 import time
 from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
-from datetime import date, datetime
+from datetime import date, datetime, timezone
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
 from urllib.parse import urlencode
@@ -151,12 +151,16 @@ class Sync(BaseModel):
 class Key(BaseModel):
     """An issued key without its secret."""
 
-    # Version 0.1.0 of the API does not send the dates or the owner.
+    # Version 0.1.0 of the API sends only the ID, the name and the scope.
     id: str = Field(pattern=_ID)
     name: str = Field(min_length=1)
     scope: Scope
     owner: str | None = None
     """Who uses the key. None if it belongs to nobody in particular."""
+    requests_per_minute: int | None = Field(default=None, ge=1)
+    """None without a limit."""
+    expires_at: datetime | None = None
+    """None if the key does not expire."""
     created_at: datetime | None = None
     """None for keys created by version 0.1.0 of the API."""
     last_used_at: datetime | None = None
@@ -220,10 +224,20 @@ class KeyUsageDetail(KeyUsage):
     """Every day or hour of the range in order, also those without requests."""
 
 
-def _key_input(name: str, scope: Scope, owner: str | None) -> dict[str, object]:
+def _key_input(
+    name: str,
+    scope: Scope,
+    owner: str | None,
+    requests_per_minute: int | None,
+    expires_at: datetime | None,
+) -> dict[str, object]:
     body: dict[str, object] = {"name": name, "scope": scope}
     if owner is not None:
         body["owner"] = owner
+    if requests_per_minute is not None:
+        body["requests_per_minute"] = requests_per_minute
+    if expires_at is not None:
+        body["expires_at"] = expires_at.astimezone(timezone.utc).isoformat()
     return body
 
 
@@ -510,19 +524,32 @@ class Client:
             failures += 1
             time.sleep(_watch_delay(failures, wait, error))
 
-    def create_key(self, name: str, scope: Scope, *, owner: str | None = None) -> CreatedKey:
+    def create_key(
+        self,
+        name: str,
+        scope: Scope,
+        *,
+        owner: str | None = None,
+        requests_per_minute: int | None = None,
+        expires_at: datetime | None = None,
+    ) -> CreatedKey:
         """Create a key as admin. Save its secret before discarding the result.
 
         The owner is who uses the key, for example a user ID, to filter the usage. Leave it
-        out for a key that several people share.
+        out for a key that several people share. A key over its limit of requests per minute,
+        up to 1000000, gets status 429. By default a key has no limit and does not expire.
         """
         response = self._request(
-            "POST", 201, "/v1/keys", body=_key_input(name, scope, owner), retry=False
+            "POST",
+            201,
+            "/v1/keys",
+            body=_key_input(name, scope, owner, requests_per_minute, expires_at),
+            retry=False,
         )
         return _decode(response, TypeAdapter(CreatedKey))
 
     def list_keys(self) -> list[Key]:
-        """List active keys without secrets in creation order. Requires admin."""
+        """List the keys that are not revoked, without secrets. Requires admin."""
         response = self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 
@@ -732,19 +759,32 @@ class AsyncClient:
             failures += 1
             await asyncio.sleep(_watch_delay(failures, wait, error))
 
-    async def create_key(self, name: str, scope: Scope, *, owner: str | None = None) -> CreatedKey:
+    async def create_key(
+        self,
+        name: str,
+        scope: Scope,
+        *,
+        owner: str | None = None,
+        requests_per_minute: int | None = None,
+        expires_at: datetime | None = None,
+    ) -> CreatedKey:
         """Create a key as admin. Save its secret before discarding the result.
 
         The owner is who uses the key, for example a user ID, to filter the usage. Leave it
-        out for a key that several people share.
+        out for a key that several people share. A key over its limit of requests per minute,
+        up to 1000000, gets status 429. By default a key has no limit and does not expire.
         """
         response = await self._request(
-            "POST", 201, "/v1/keys", body=_key_input(name, scope, owner), retry=False
+            "POST",
+            201,
+            "/v1/keys",
+            body=_key_input(name, scope, owner, requests_per_minute, expires_at),
+            retry=False,
         )
         return _decode(response, TypeAdapter(CreatedKey))
 
     async def list_keys(self) -> list[Key]:
-        """List active keys without secrets in creation order. Requires admin."""
+        """List the keys that are not revoked, without secrets. Requires admin."""
         response = await self._request("GET", 200, "/v1/keys")
         return _decode(response, TypeAdapter(list[Key]))
 

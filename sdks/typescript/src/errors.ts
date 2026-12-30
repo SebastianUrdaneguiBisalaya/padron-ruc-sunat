@@ -16,7 +16,7 @@ export class APIError extends Error {
   }
 }
 
-/** The API key is missing, unknown or revoked (HTTP 401). */
+/** The API key is missing, unknown, revoked or expired (HTTP 401). */
 export class UnauthorizedError extends APIError {
   override name = "UnauthorizedError";
 }

@@ -50,8 +50,8 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | `latestSync()` | `read` | The state of the running or most recent sync |
 | `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
 | `startSync()` | `write` | The state of the sync that was started in the background |
-| `createKey(name, scope, { owner })` | Owner key | The new key, with its `secret` |
-| `listKeys()` | Owner key | The active keys, without their secrets |
+| `createKey(name, scope, { owner, requestsPerMinute, expiresAt })` | Owner key | The new key, with its `secret` |
+| `listKeys()` | Owner key | The keys that are not revoked, without their secrets |
 | `revokeKey(id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
 | `listUsage({ from, to, timezone, owner, limit, offset })` | Owner key | A page of the active and revoked keys with their usage |
 | `keyUsage(id, { from, to, timezone, interval })` | Owner key | The usage of a key by operation and by day or hour |
@@ -127,6 +127,15 @@ console.log(key.id, key.secret); // The secret cannot be retrieved again.
 await admin.revokeKey(key.id);
 ```
 
+A key can have a limit of requests per minute and an expiry date. By default it has neither:
+
+```ts
+await admin.createKey("partner", "read", {
+  requestsPerMinute: 60,
+  expiresAt: new Date("2027-12-31T23:59:59-05:00"),
+});
+```
+
 ### See the usage of the keys
 
 The `owner` is optional: it says who uses the key, to filter the usage. Leave it out for a key
@@ -152,7 +161,7 @@ in UTC. `interval: "hour"` returns a point for each hour, in up to 31 days.
 | --- | --- |
 | `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
 | `NotFoundError` | The RUC or the key does not exist, or no sync has run yet |
-| `UnauthorizedError` | The key is missing, unknown or revoked |
+| `UnauthorizedError` | The key is missing, unknown, revoked or expired |
 | `ForbiddenError` | The key does not have the required scope |
 | `APIError` | Any other unexpected response |
 | `NetworkError` | The service could not be reached or did not answer in time. See `cause`. |
@@ -181,7 +190,8 @@ try {
 | `fetch` | The global `fetch` | Replacement for `fetch`, for example to use a proxy |
 
 Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
-The SDK waits longer after each attempt and respects `Retry-After`. `startSync` and
+The SDK waits longer after each attempt and respects `Retry-After`. If that wait is longer than the timeout, it fails
+without waiting: a key over its limit gets an API error with status 429 and code `rate_limited`. `startSync` and
 `createKey` are never repeated.
 
 Every method accepts an `AbortSignal` as its last argument:
