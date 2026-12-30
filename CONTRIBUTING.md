@@ -56,6 +56,7 @@ another terminal, `make dev-mcp` starts the MCP server on port 3000.
 | `make dev-api` | Run the API |
 | `make dev-mcp` | Run the MCP server and reload it on changes |
 | `make dev-web` | Run the web platform and reload it on changes |
+| `make ui-add button input` | Add one or several shadcn/ui components to `packages/ui` (maintainer only) |
 | `make dev-www` | Run the landing page and reload it on changes |
 | `make format` | Format every language |
 | `make lint` | Check the format and lint every language |
