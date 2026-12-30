@@ -2,13 +2,14 @@ import type { Lang } from "@peru-ruc-lookup/i18n";
 
 export const BASE_PATH = "/api/auth";
 
-/** Why a sign-in failed. `other_method` is only told to the owner of the address. */
+/** Why a sign-in failed. `google_only` and `code_only` are only told to the owner of the address. */
 export const signInErrors = [
   "invalid_code",
   "expired_code",
   "too_many_attempts",
   "too_many_requests",
-  "other_method",
+  "google_only",
+  "code_only",
   "no_access",
   "unknown",
 ] as const;
@@ -30,8 +31,8 @@ const known: Record<string, SignInErrorCode> = {
   INVALID_OTP: "invalid_code",
   OTP_EXPIRED: "expired_code",
   TOO_MANY_ATTEMPTS: "too_many_attempts",
-  account_not_linked: "other_method",
-  other_method: "other_method",
+  account_not_linked: "code_only",
+  other_method: "google_only",
   no_access: "no_access",
   email_not_found: "no_access",
 };

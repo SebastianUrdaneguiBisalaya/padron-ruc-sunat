@@ -18,8 +18,9 @@ export function QueryProvider({ children }: { children: ReactNode }) {
   const [client] = useState(createQueryClient);
   return (
     <QueryClientProvider client={client}>
-      {children}
+      {/* Before the pages, so that it is ready for the messages that they show when they open. */}
       <Toaster className="toaster group font-sans!" toastOptions={{ style, classNames }} />
+      {children}
     </QueryClientProvider>
   );
 }

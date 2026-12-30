@@ -13,7 +13,7 @@ declare module "@tanstack/react-query" {
 }
 
 /** The same error, repeated by several queries, shows one message. */
-function showError(error: Error) {
+export function showError(error: Error) {
   toast.error(<ErrorText error={error} />, { id: errorKey(error) });
 }
 

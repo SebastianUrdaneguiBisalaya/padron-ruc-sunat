@@ -1,4 +1,3 @@
-import { signInErrorCode } from "@peru-ruc-lookup/auth/client";
 import { isLang } from "@peru-ruc-lookup/i18n";
 import { signInTexts } from "@peru-ruc-lookup/i18n/web/sign-in";
 import type { Metadata } from "next";
@@ -17,11 +16,10 @@ export async function generateMetadata({ params }: Props): Promise<Metadata> {
   return isLang(lang) ? { title: signInTexts[lang].title } : {};
 }
 
-export default async function Page({ params, searchParams }: Props) {
+export default async function Page({ params }: Props) {
   const { lang } = await params;
   if (!isLang(lang)) notFound();
   if (await currentMember()) redirect(`/?lang=${lang}`);
-  const { error } = await searchParams;
   const { methods } = await getAuth();
   return (
     <div className="isolate grid min-h-dvh place-items-center px-4 py-18">
@@ -31,7 +29,7 @@ export default async function Page({ params, searchParams }: Props) {
         <ThemeSwitch />
       </header>
       <main className="w-full max-w-76">
-        <SignIn methods={methods} googleError={error ? signInErrorCode(error) : null} />
+        <SignIn methods={methods} />
       </main>
     </div>
   );
