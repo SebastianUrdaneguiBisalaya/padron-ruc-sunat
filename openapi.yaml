@@ -308,6 +308,38 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '404': { $ref: '#/components/responses/MissingKey' }
         '500': { $ref: '#/components/responses/InternalError' }
+  /v1/mcp-clients:
+    get:
+      operationId: listMcpClients
+      summary: MCP clients that used each key, from the last to the first
+      description: |
+        Clients declare their own name and version, so treat them as untrusted text: they
+        prove nothing about who used the key. Clients with the same name and key are one
+        item, with the last version. Each key remembers its last 20 clients, for up to 12
+        months. The MCP server cannot tell which clients are connected now.
+      parameters:
+        - in: query
+          name: owner
+          description: Return only the clients of the keys with exactly this owner
+          schema: { type: string, minLength: 1, maxLength: 100 }
+        - in: query
+          name: limit
+          description: Maximum number of items in the page
+          schema: { type: integer, minimum: 1, maximum: 100, default: 50 }
+        - in: query
+          name: offset
+          description: Clients to skip
+          schema: { type: integer, minimum: 0, default: 0 }
+      responses:
+        '200':
+          description: A page
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/McpClientPage' }
+        '400': { $ref: '#/components/responses/InvalidClientQuery' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/InternalError' }
 components:
   securitySchemes:
     bearer:
@@ -366,6 +398,11 @@ components:
           schema: { $ref: '#/components/schemas/Error' }
     InvalidUsage:
       description: Invalid date, range, time zone, interval, owner, limit or offset (invalid_query)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    InvalidClientQuery:
+      description: Invalid owner, limit or offset (invalid_query)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -643,6 +680,24 @@ components:
           items: { $ref: '#/components/schemas/KeyUsage' }
         count: { type: integer, minimum: 0, description: Number of items in this page }
         total: { type: integer, minimum: 0, description: Number of keys in all the pages }
+    McpClient:
+      type: object
+      required: [name, version, last_used_at, key]
+      properties:
+        name: { type: [string, 'null'], maxLength: 100, description: Null if the client did not declare it }
+        version: { type: [string, 'null'], maxLength: 100, description: Null if the client did not declare it }
+        last_used_at: { type: string, format: date-time }
+        key: { $ref: '#/components/schemas/Key' }
+    McpClientPage:
+      type: object
+      required: [items, count, total]
+      properties:
+        items:
+          type: array
+          maxItems: 100
+          items: { $ref: '#/components/schemas/McpClient' }
+        count: { type: integer, minimum: 0, description: Number of items in this page }
+        total: { type: integer, minimum: 0, description: Number of clients in all the pages }
     KeyUsageDetail:
       allOf:
         - $ref: '#/components/schemas/KeyUsage'

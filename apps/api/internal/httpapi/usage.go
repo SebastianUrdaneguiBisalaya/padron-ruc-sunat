@@ -7,7 +7,6 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
 
 	"github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/apps/api/internal/keys"
 )
@@ -73,8 +72,7 @@ func (a api) listUsage(w http.ResponseWriter, r *http.Request) {
 	period, validPeriod := parsePeriod(query, time.Now())
 	limit, validLimit := queryInt(query, "limit", defaultLimit)
 	offset, validOffset := queryInt(query, "offset", 0)
-	owner := query.Get("owner")
-	validOwner := !query.Has("owner") || len(query["owner"]) == 1 && owner != "" && utf8.RuneCountInString(owner) <= 100
+	owner, validOwner := parseOwner(query)
 	if err != nil || !validPeriod || !validLimit || !validOffset || !validOwner || limit < 1 || limit > maxLimit || offset < 0 {
 		invalidUsage(w)
 		return

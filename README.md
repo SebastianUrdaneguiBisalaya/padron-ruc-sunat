@@ -143,6 +143,7 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `DELETE /v1/keys/{id}` | Owner key | Revoke a key, effective on the next request |
 | `GET /v1/usage` | Owner key | List the keys with their usage |
 | `GET /v1/usage/{id}` | Owner key | Get the usage of a key over time |
+| `GET /v1/mcp-clients` | Owner key | List the [MCP clients](#mcp-server) that used each key |
 
 The `write` scope includes `read`, and the owner key can use every endpoint. The
 [OpenAPI document](openapi.yaml) describes every request, response and error.
@@ -494,8 +495,13 @@ func main() {
 
 ## MCP server
 
-The optional [MCP](https://modelcontextprotocol.io) server gives AI assistants one tool,
-`lookup_ruc`, which looks up a taxpayer by RUC. It cannot search by name.
+The optional [MCP](https://modelcontextprotocol.io) server gives AI assistants these tools:
+
+| Tool | Description |
+| --- | --- |
+| `lookup_ruc` | Look up a taxpayer by RUC |
+| `lookup_rucs` | Look up to 100 RUCs in one call |
+| `search_taxpayers` | Search taxpayers by name, in pages |
 
 To deploy it next to the API, set `COMPOSE_PROFILES=mcp` in `.env` and run
 `docker compose up -d`. It listens on `http://localhost:3000/mcp`.
@@ -509,6 +515,11 @@ claude mcp add --transport http ruc-lookup http://localhost:3000/mcp \
 ```
 
 If you publish the server under another host name, add that name to `MCP_ALLOWED_HOSTS`.
+
+`GET /v1/mcp-clients` lists the clients that used each key, with the name and version that they
+declare and the date of last use. A client can declare any name, so it proves nothing about who
+used the key: to tell people apart, give each one a different key. The server cannot tell which
+clients are connected now. Each key remembers its last 20 clients, for up to 12 months.
 
 To remove the server, run `docker compose down`, clear `COMPOSE_PROFILES` and run
 `docker compose up -d`. The data and the API keys are kept.

@@ -73,6 +73,7 @@ Every method takes a `context.Context` first.
 | `RevokeKey(ctx, id)` | Owner key | Only an error. It does not fail if the key no longer exists. |
 | `ListUsage(ctx, opts)` | Owner key | A page of the active and revoked keys with their usage |
 | `KeyUsage(ctx, id, opts)` | Owner key | The usage of a key by operation and by day or hour |
+| `ListMCPClients(ctx, opts)` | Owner key | A page of the MCP clients that used each key, with the name and version that they declare |
 
 The `Write` scope includes `Read`. The owner key is the `API_ADMIN_KEY` of the deployment, and
 can use every operation.
