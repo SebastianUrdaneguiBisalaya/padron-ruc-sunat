@@ -51,6 +51,24 @@ export interface Taxpayer {
   kilometer: string | null;
 }
 
+const resultsSchema = z.object({
+  results: z.array(
+    z.discriminatedUnion("status", [
+      z.object({ ruc: z.string(), status: z.literal("found"), taxpayer: taxpayerSchema }),
+      z.object({
+        ruc: z.string(),
+        status: z.enum(["not_found", "invalid"]),
+        taxpayer: z.null(),
+      }),
+    ]),
+  ),
+});
+/** What happened with one RUC of a lookup of several. Only `found` has a taxpayer. */
+export type LookupResult =
+  | { ruc: string; status: "found"; taxpayer: Taxpayer }
+  /** `invalid` means that it is not eleven digits. */
+  | { ruc: string; status: "not_found" | "invalid"; taxpayer: null };
+
 const pageSchema = z
   .object({
     items: z.array(taxpayerSchema),
@@ -278,6 +296,22 @@ export class Client {
   }
 
   /**
+   * Looks up from 1 to 100 RUCs in one request. Returns one result for each, in the same
+   * order: an invalid or missing RUC does not affect the others, and is not an error.
+   */
+  async lookupMany(rucs: readonly string[], signal?: AbortSignal): Promise<LookupResult[]> {
+    const body = JSON.stringify({ rucs });
+    const data = await this.#request("POST", "/v1/ruc/batch", 200, signal, body, true);
+    const results = resultsSchema.safeParse(data).data?.results;
+    const matches = results?.every(
+      ({ ruc, status, taxpayer }, i) =>
+        status === "invalid" || (ruc === rucs[i] && (taxpayer?.ruc ?? ruc) === ruc),
+    );
+    if (!matches || results?.length !== rucs.length) throw new APIError(200);
+    return results;
+  }
+
+  /**
    * Returns a page of the registry in ascending RUC order. Fails with InvalidRUCError if
    * `after` is malformed, and with the code `invalid_query` if another option is not valid.
    */
@@ -423,6 +457,7 @@ export class Client {
     status: number,
     signal?: AbortSignal,
     body?: string,
+    retry = method !== "POST",
   ): Promise<unknown> {
     const timeout = this.#timeout;
     const send = this.#fetch ?? globalThis.fetch;
@@ -460,8 +495,7 @@ export class Client {
           error instanceof APIError || error instanceof InvalidRUCError
             ? error
             : new NetworkError("Request failed", { cause: error });
-        if (method === "POST" || attempt === 2 || wait > timeout || !isTemporary(failure))
-          throw failure;
+        if (!retry || attempt === 2 || wait > timeout || !isTemporary(failure)) throw failure;
       }
       await sleep(Math.max(wait, 100 * 2 ** attempt + Math.random() * 100), signal);
     }

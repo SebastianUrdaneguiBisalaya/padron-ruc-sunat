@@ -4,7 +4,7 @@ import asyncio
 import random
 import re
 import time
-from collections.abc import AsyncGenerator, Generator
+from collections.abc import AsyncGenerator, Generator, Mapping, Sequence
 from datetime import datetime
 from email.utils import parsedate_to_datetime
 from typing import Literal, TypeVar
@@ -14,6 +14,7 @@ import httpx
 from pydantic import BaseModel, Field, TypeAdapter, ValidationError
 
 Scope = Literal["read", "write"]
+LookupStatus = Literal["found", "not_found", "invalid"]
 SyncStatus = Literal["running", "succeeded", "unchanged", "failed"]
 SyncStage = Literal["downloading", "verifying", "loading", "indexing"]
 T = TypeVar("T")
@@ -42,6 +43,20 @@ class Taxpayer(BaseModel):
     kilometer: str | None
 
 
+class LookupResult(BaseModel):
+    """What happened with one RUC of a lookup of several."""
+
+    ruc: str
+    status: LookupStatus
+    """Invalid means that it is not eleven digits."""
+    taxpayer: Taxpayer | None
+    """None unless the status is found."""
+
+
+class _LookupResults(BaseModel):
+    results: list[LookupResult]
+
+
 class TaxpayerPage(BaseModel):
     """Part of the registry, in ascending RUC order."""
 
@@ -56,6 +71,21 @@ def _lookup_path(ruc: str) -> str:
     if not isinstance(ruc, str) or not re.fullmatch(r"[0-9]{11}", ruc):
         raise InvalidRUCError("Invalid RUC")
     return "/v1/ruc/" + ruc
+
+
+def _results(response: httpx.Response, rucs: Sequence[str]) -> list[LookupResult]:
+    results = _decode(response, TypeAdapter(_LookupResults)).results
+    if len(results) != len(rucs):
+        raise _response_error(response)
+    for ruc, result in zip(rucs, results, strict=True):
+        row = result.taxpayer
+        if (
+            (row is not None) != (result.status == "found")
+            or (result.status != "invalid" and result.ruc != ruc)
+            or (row is not None and row.ruc != ruc)
+        ):
+            raise _response_error(response)
+    return results
 
 
 def _list_path(limit: int | None, offset: int | None, after: str | None) -> str:
@@ -246,8 +276,9 @@ class Client:
     """Use `with Client(api_key) as client` for automatic cleanup.
 
     Supply a bearer key and optionally a base URL and timeout in seconds.
-    A supplied HTTPX client stays open. GET and DELETE try up to three times
-    on network failures, 429 and 5xx. POST runs once. Streaming has its own policy.
+    A supplied HTTPX client stays open. Requests try up to three times on
+    network failures, 429 and 5xx, except that starting a sync and creating a key run
+    once. Streaming has its own policy.
     """
 
     def __init__(
@@ -276,7 +307,12 @@ class Client:
             self._http.close()
 
     def _request(
-        self, method: str, status: int, path: str, body: dict[str, str] | None = None
+        self,
+        method: str,
+        status: int,
+        path: str,
+        body: Mapping[str, object] | None = None,
+        retry: bool = True,
     ) -> httpx.Response:
         for attempt in range(3):
             wait = 0.0
@@ -290,14 +326,14 @@ class Client:
                     follow_redirects=False,
                 )
             except httpx.RequestError as exc:
-                if method == "POST" or attempt == 2:
+                if not retry or attempt == 2:
                     raise NetworkError("Request failed") from exc
             else:
                 if response.status_code == status:
                     return response
                 wait = _retry_after(response)
                 if (
-                    method == "POST"
+                    not retry
                     or attempt == 2
                     or wait > self._timeout
                     or (response.status_code != 429 and not response.is_server_error)
@@ -310,6 +346,15 @@ class Client:
         """Look up eleven ASCII digits. Raises NotFoundError for an absent RUC."""
         response = self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
+
+    def lookup_many(self, rucs: Sequence[str]) -> list[LookupResult]:
+        """Look up from 1 to 100 RUCs in one request.
+
+        Return one result for each, in the same order. An invalid or missing RUC does not
+        affect the others, and does not raise.
+        """
+        response = self._request("POST", 200, "/v1/ruc/batch", body={"rucs": list(rucs)})
+        return _results(response, rucs)
 
     def list_taxpayers(
         self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
@@ -325,7 +370,7 @@ class Client:
 
     def start_sync(self) -> Sync:
         """Start a sync in the background. Fails with status 409 if one is running."""
-        response = self._request("POST", 202, "/v1/syncs")
+        response = self._request("POST", 202, "/v1/syncs", retry=False)
         return _decode(response, TypeAdapter(Sync))
 
     def latest_sync(self) -> Sync:
@@ -374,7 +419,9 @@ class Client:
 
     def create_key(self, name: str, scope: Scope) -> CreatedKey:
         """Create a key as admin. Save its secret before discarding the result."""
-        response = self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
+        response = self._request(
+            "POST", 201, "/v1/keys", body={"name": name, "scope": scope}, retry=False
+        )
         return _decode(response, TypeAdapter(CreatedKey))
 
     def list_keys(self) -> list[Key]:
@@ -391,8 +438,9 @@ class AsyncClient:
     """Use `async with AsyncClient(api_key) as client` for automatic cleanup.
 
     Supply a bearer key and optionally a base URL and timeout in seconds.
-    A supplied HTTPX client stays open. GET and DELETE try up to three times
-    on network failures, 429 and 5xx. POST runs once. Streaming has its own policy.
+    A supplied HTTPX client stays open. Requests try up to three times on
+    network failures, 429 and 5xx, except that starting a sync and creating a key run
+    once. Streaming has its own policy.
     """
 
     def __init__(
@@ -421,7 +469,12 @@ class AsyncClient:
             await self._http.aclose()
 
     async def _request(
-        self, method: str, status: int, path: str, body: dict[str, str] | None = None
+        self,
+        method: str,
+        status: int,
+        path: str,
+        body: Mapping[str, object] | None = None,
+        retry: bool = True,
     ) -> httpx.Response:
         for attempt in range(3):
             wait = 0.0
@@ -435,14 +488,14 @@ class AsyncClient:
                     follow_redirects=False,
                 )
             except httpx.RequestError as exc:
-                if method == "POST" or attempt == 2:
+                if not retry or attempt == 2:
                     raise NetworkError("Request failed") from exc
             else:
                 if response.status_code == status:
                     return response
                 wait = _retry_after(response)
                 if (
-                    method == "POST"
+                    not retry
                     or attempt == 2
                     or wait > self._timeout
                     or (response.status_code != 429 and not response.is_server_error)
@@ -455,6 +508,15 @@ class AsyncClient:
         """Look up eleven ASCII digits. Raises NotFoundError for an absent RUC."""
         response = await self._request("GET", 200, _lookup_path(ruc))
         return _taxpayer(response, ruc)
+
+    async def lookup_many(self, rucs: Sequence[str]) -> list[LookupResult]:
+        """Look up from 1 to 100 RUCs in one request.
+
+        Return one result for each, in the same order. An invalid or missing RUC does not
+        affect the others, and does not raise.
+        """
+        response = await self._request("POST", 200, "/v1/ruc/batch", body={"rucs": list(rucs)})
+        return _results(response, rucs)
 
     async def list_taxpayers(
         self, *, limit: int | None = None, offset: int | None = None, after: str | None = None
@@ -470,7 +532,7 @@ class AsyncClient:
 
     async def start_sync(self) -> Sync:
         """Start a sync in the background. Fails with status 409 if one is running."""
-        response = await self._request("POST", 202, "/v1/syncs")
+        response = await self._request("POST", 202, "/v1/syncs", retry=False)
         return _decode(response, TypeAdapter(Sync))
 
     async def latest_sync(self) -> Sync:
@@ -519,7 +581,9 @@ class AsyncClient:
 
     async def create_key(self, name: str, scope: Scope) -> CreatedKey:
         """Create a key as admin. Save its secret before discarding the result."""
-        response = await self._request("POST", 201, "/v1/keys", body={"name": name, "scope": scope})
+        response = await self._request(
+            "POST", 201, "/v1/keys", body={"name": name, "scope": scope}, retry=False
+        )
         return _decode(response, TypeAdapter(CreatedKey))
 
     async def list_keys(self) -> list[Key]:

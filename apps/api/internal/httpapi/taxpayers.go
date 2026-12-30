@@ -76,6 +76,45 @@ func (a api) lookup(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, newTaxpayerBody(row))
 }
 
+type lookupResult struct {
+	RUC      string        `json:"ruc"`
+	Status   string        `json:"status"`
+	Taxpayer *taxpayerBody `json:"taxpayer"`
+}
+
+// lookupMany answers every RUC on its own: a bad one does not fail the others.
+func (a api) lookupMany(w http.ResponseWriter, r *http.Request) {
+	var input struct {
+		// Pointers tell a null, which is a malformed body, from an empty RUC.
+		RUCs []*string `json:"rucs" validate:"min=1,max=100,dive,required"`
+	}
+	if !readJSON(w, r, &input) || a.validate.Struct(input) != nil {
+		writeError(w, http.StatusBadRequest, "invalid_body", "Expected a JSON object with a list of 1 to 100 RUCs.")
+		return
+	}
+	results := make([]lookupResult, len(input.RUCs))
+	var valid []string
+	for i, ruc := range input.RUCs {
+		results[i] = lookupResult{RUC: *ruc, Status: "invalid"}
+		if a.validate.Var(*ruc, rucRule) == nil {
+			results[i].Status = "not_found"
+			valid = append(valid, *ruc)
+		}
+	}
+	rows, err := a.registry.LookupMany(r.Context(), valid)
+	if err != nil {
+		registryError(w, r, err)
+		return
+	}
+	for i := range results {
+		if row, ok := rows[results[i].RUC]; ok {
+			body := newTaxpayerBody(row)
+			results[i].Status, results[i].Taxpayer = "found", &body
+		}
+	}
+	writeJSON(w, http.StatusOK, map[string][]lookupResult{"results": results})
+}
+
 func (a api) listTaxpayers(w http.ResponseWriter, r *http.Request) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	limit, validLimit := queryInt(query, "limit", defaultLimit)

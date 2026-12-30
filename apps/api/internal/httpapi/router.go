@@ -21,6 +21,7 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	a := api{store, registry, syncs, validator.New()}
 	mux.Handle("GET /v1/ruc", a.require(keys.Read, a.listTaxpayers))
 	mux.Handle("GET /v1/ruc/{ruc}", a.require(keys.Read, a.lookup))
+	mux.Handle("POST /v1/ruc/batch", a.require(keys.Read, a.lookupMany))
 	mux.Handle("POST /v1/syncs", a.require(keys.Write, a.startSync))
 	mux.Handle("GET /v1/syncs/latest", a.require(keys.Read, a.latestSync))
 	mux.Handle("GET /v1/syncs/latest/events", a.require(keys.Read, a.syncEvents))
@@ -29,7 +30,15 @@ func NewRouter(store *keys.Store, registry *storage.Store, syncs Syncs) http.Han
 	mux.Handle("DELETE /v1/keys/{id}", a.require(keys.Admin, a.revoke))
 	mux.HandleFunc("/healthz", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/ruc", methodNotAllowed("GET, HEAD"))
-	mux.HandleFunc("/v1/ruc/{ruc}", methodNotAllowed("GET, HEAD"))
+	// "batch" also matches {ruc}, so its other methods need their own answer.
+	mux.HandleFunc("GET /v1/ruc/batch", methodNotAllowed("POST"))
+	mux.HandleFunc("/v1/ruc/{ruc}", func(w http.ResponseWriter, r *http.Request) {
+		allow := "GET, HEAD"
+		if r.PathValue("ruc") == "batch" {
+			allow = "POST"
+		}
+		methodNotAllowed(allow)(w, r)
+	})
 	mux.HandleFunc("/v1/syncs", methodNotAllowed("POST"))
 	mux.HandleFunc("/v1/syncs/latest", methodNotAllowed("GET, HEAD"))
 	mux.HandleFunc("/v1/syncs/latest/events", methodNotAllowed("GET, HEAD"))
@@ -82,9 +91,7 @@ func (a api) create(w http.ResponseWriter, r *http.Request) {
 		Name  string     `json:"name" validate:"required"`
 		Scope keys.Scope `json:"scope" validate:"oneof=read write"`
 	}
-	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
-	dec.DisallowUnknownFields()
-	if dec.Decode(&input) != nil || dec.Decode(new(any)) != io.EOF {
+	if !readJSON(w, r, &input) {
 		writeError(w, http.StatusBadRequest, "invalid_body", "Expected a JSON object with name and scope.")
 		return
 	}
@@ -131,6 +138,13 @@ func methodNotAllowed(allow string) http.HandlerFunc {
 		w.Header().Set("Allow", allow)
 		writeError(w, http.StatusMethodNotAllowed, "method_not_allowed", "Method not allowed.")
 	}
+}
+
+// readJSON reports whether the body is a single JSON value that fits in input.
+func readJSON(w http.ResponseWriter, r *http.Request, input any) bool {
+	dec := json.NewDecoder(http.MaxBytesReader(w, r.Body, 16<<10))
+	dec.DisallowUnknownFields()
+	return dec.Decode(input) == nil && dec.Decode(new(any)) == io.EOF
 }
 
 func writeJSON(w http.ResponseWriter, status int, body any) {

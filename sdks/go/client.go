@@ -69,8 +69,9 @@ func WithTimeout(d time.Duration) Option { return func(c *Client) { c.timeout = 
 func WithHTTPClient(h *http.Client) Option { return func(c *Client) { c.http = h } }
 
 // NewClient uses token for bearer authentication. It defaults to
-// http://127.0.0.1:8080 and a ten-second timeout. GET and DELETE requests
-// make up to three attempts on network errors, HTTP 429 and 5xx responses.
+// http://127.0.0.1:8080 and a ten-second timeout. Requests make up to
+// three attempts on network errors, HTTP 429 and 5xx responses, except that StartSync
+// and CreateKey make only one.
 // WatchSync has its own reconnection policy.
 func NewClient(token string, opts ...Option) *Client {
 	c := &Client{"http://127.0.0.1:8080", &token, 10 * time.Second, &http.Client{}}
@@ -164,6 +165,78 @@ func (t *Taxpayer) decode(data []byte) bool {
 		}
 	}
 	return true
+}
+
+// LookupStatus is what happened with one RUC of a lookup of several.
+type LookupStatus string
+
+const (
+	// LookupFound means that the result has a taxpayer.
+	LookupFound LookupStatus = "found"
+	// LookupNotFound means that the RUC is not in the registry.
+	LookupNotFound LookupStatus = "not_found"
+	// LookupInvalid means that the RUC is not eleven digits.
+	LookupInvalid LookupStatus = "invalid"
+)
+
+// LookupResult is the answer for one RUC of a lookup of several.
+type LookupResult struct {
+	// RUC is the one that was requested.
+	RUC string
+	// Status tells whether the RUC was found.
+	Status LookupStatus
+	// Taxpayer is nil unless Status is LookupFound.
+	Taxpayer *Taxpayer
+}
+
+// LookupMany looks up from 1 to 100 RUCs in one request. It returns one result for
+// each, in the same order. An invalid or missing RUC does not affect the others, and is
+// not an error.
+func (c *Client) LookupMany(ctx context.Context, rucs []string) ([]LookupResult, error) {
+	if rucs == nil {
+		rucs = []string{} // not null
+	}
+	input, err := json.Marshal(map[string][]string{"rucs": rucs})
+	if err != nil {
+		return nil, err
+	}
+	var body struct {
+		Results []struct {
+			RUC      string          `json:"ruc"`
+			Status   LookupStatus    `json:"status"`
+			Taxpayer json.RawMessage `json:"taxpayer"`
+		} `json:"results"`
+	}
+	// It changes nothing, so unlike other POST requests it is safe to repeat.
+	if err := c.send(ctx, "POST", "/v1/ruc/batch", input, 200, &body, true); err != nil {
+		return nil, err
+	}
+	invalid := &APIError{Status: 200}
+	if len(body.Results) != len(rucs) {
+		return nil, invalid
+	}
+	results := make([]LookupResult, len(rucs))
+	for i, result := range body.Results {
+		results[i] = LookupResult{RUC: rucs[i], Status: result.Status}
+		switch result.Status {
+		case LookupFound:
+			var taxpayer Taxpayer
+			if !taxpayer.decode(result.Taxpayer) || taxpayer.RUC != rucs[i] {
+				return nil, invalid
+			}
+			results[i].Taxpayer = &taxpayer
+		case LookupNotFound, LookupInvalid:
+			if string(result.Taxpayer) != "null" {
+				return nil, invalid
+			}
+		default:
+			return nil, invalid
+		}
+		if result.Status != LookupInvalid && result.RUC != rucs[i] {
+			return nil, invalid
+		}
+	}
+	return results, nil
 }
 
 // ListOptions selects a page of the registry. The zero value is the first page.
@@ -497,6 +570,10 @@ func (c *Client) RevokeKey(ctx context.Context, id string) error {
 }
 
 func (c *Client) do(ctx context.Context, method, path string, body []byte, status int, out any) error {
+	return c.send(ctx, method, path, body, status, out, method != "POST")
+}
+
+func (c *Client) send(ctx context.Context, method, path string, body []byte, status int, out any, retry bool) error {
 	for attempt := 0; ; attempt++ {
 		if err := ctx.Err(); err != nil {
 			return err
@@ -508,7 +585,7 @@ func (c *Client) do(ctx context.Context, method, path string, body []byte, statu
 		if ctx.Err() != nil {
 			return ctx.Err()
 		}
-		if method == "POST" || attempt == 2 || wait < 0 {
+		if !retry || attempt == 2 || wait < 0 {
 			return err
 		}
 		delay := time.Duration(100<<attempt)*time.Millisecond + rand.N(100*time.Millisecond)

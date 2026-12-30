@@ -130,6 +130,7 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | --- | --- | --- |
 | `GET /healthz` | Public | Check that the API is running |
 | `GET /v1/ruc/{ruc}` | `read` | Look up a taxpayer |
+| `POST /v1/ruc/batch` | `read` | Look up to 100 taxpayers in one request |
 | `GET /v1/ruc` | `read` | List the registry in pages |
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
@@ -172,6 +173,26 @@ an invented taxpayer:
   SUNAT cuts both to 20 characters, and may add new values.
 - `ubigeo` is the code of the district: two digits for the region, two for the province and
   two for the district.
+
+### Look up several taxpayers
+
+`POST /v1/ruc/batch` receives from 1 to 100 RUCs, and answers with one result for each, in the
+same order. An invalid or missing RUC does not affect the others:
+
+```sh
+curl -H "Authorization: Bearer $API_KEY" -d '{"rucs": ["00123456789", "99999999999", "123"]}' \
+  http://localhost:8080/v1/ruc/batch
+```
+
+```json
+{
+  "results": [
+    {"ruc": "00123456789", "status": "found", "taxpayer": {"ruc": "00123456789", "...": "..."}},
+    {"ruc": "99999999999", "status": "not_found", "taxpayer": null},
+    {"ruc": "123", "status": "invalid", "taxpayer": null}
+  ]
+}
+```
 
 ### List the registry
 

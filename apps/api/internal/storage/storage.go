@@ -9,6 +9,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"strings"
 	"sync"
 	"syscall"
 
@@ -178,6 +179,41 @@ func (s *Store) Lookup(ctx context.Context, ruc string) (padron.Taxpayer, error)
 		return t, fmt.Errorf("lookup taxpayer: %w", err)
 	}
 	return t, nil
+}
+
+// LookupMany returns the taxpayers that exist, by RUC, all from the same registry. It
+// returns ErrNoData before the first load. The caller limits the number of RUCs.
+func (s *Store) LookupMany(ctx context.Context, rucs []string) (map[string]padron.Taxpayer, error) {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if err := s.ready(ctx); err != nil {
+		return nil, err
+	}
+	found := make(map[string]padron.Taxpayer, len(rucs))
+	if len(rucs) == 0 {
+		return found, nil
+	}
+	args := make([]any, len(rucs))
+	for i, ruc := range rucs {
+		args[i] = ruc
+	}
+	marks := strings.Repeat(",?", len(rucs))[1:]
+	rows, err := s.live.QueryContext(ctx, "SELECT "+columns+" FROM taxpayers WHERE ruc IN ("+marks+")", args...)
+	if err != nil {
+		return nil, fmt.Errorf("lookup taxpayers: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		t, err := scan(rows)
+		if err != nil {
+			return nil, fmt.Errorf("lookup taxpayers: %w", err)
+		}
+		found[t.RUC] = t
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("lookup taxpayers: %w", err)
+	}
+	return found, nil
 }
 
 // ready reports why there is no registry to read. The caller holds mu.

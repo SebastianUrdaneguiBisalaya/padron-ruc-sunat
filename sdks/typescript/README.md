@@ -45,6 +45,7 @@ Use the client only on a server. In a browser, anyone could copy the API key.
 | Method | Scope | Result |
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
+| `lookupMany(rucs)` | `read` | One result for each of up to 100 RUCs, in the same order |
 | `listTaxpayers({ limit, offset, after })` | `read` | A page of the registry, with its `items`, `count` and `total` |
 | `latestSync()` | `read` | The state of the running or most recent sync |
 | `watchSync()` | `read` | An async generator with the state of the running sync, until it ends |
@@ -64,6 +65,17 @@ value. The other fields are `null` when the registry has none: `condition`, `ubi
 `apartment`, `block` and `kilometer`.
 
 Pass the RUC as a string to keep its leading zeros.
+
+### Look up several taxpayers
+
+`lookupMany` receives from 1 to 100 RUCs. An invalid or missing RUC does not affect the others:
+
+```ts
+for (const result of await client.lookupMany(["20131312955", "99999999999", "123"])) {
+  if (result.status === "found") console.log(result.ruc, result.taxpayer.name);
+  else console.log(result.ruc, result.status); // "not_found" or "invalid"
+}
+```
 
 ### List the registry
 

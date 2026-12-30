@@ -96,24 +96,68 @@ test("lookup maps nullable fields and preserves API errors", async () => {
   }
 });
 
+const row = {
+  ruc: "00123456789",
+  name: "Demo",
+  status: "ACTIVO",
+  condition: null,
+  ubigeo: null,
+  street_type: "AV.",
+  street_name: null,
+  zone_code: null,
+  zone_type: null,
+  number: null,
+  interior: null,
+  lot: null,
+  apartment: null,
+  block: null,
+  kilometer: null,
+};
+
+test("look up several RUCs and retry", async () => {
+  const rucs = ["00123456789", "99999999999", "x"];
+  const results = [
+    { ruc: rucs[0], status: "found", taxpayer: { ...row, extra: true }, extra: true },
+    { ruc: rucs[1], status: "not_found", taxpayer: null },
+    { ruc: rucs[2], status: "invalid", taxpayer: null },
+  ];
+  const received: unknown[] = [];
+  let body: unknown = { results };
+  const server = Bun.serve({
+    hostname: "127.0.0.1",
+    port: 0,
+    async fetch(req) {
+      if (req.method + new URL(req.url).pathname !== "POST/v1/ruc/batch")
+        return new Response(null, { status: 404 });
+      received.push(await req.json());
+      if (received.length === 1) return new Response(null, { status: 503 });
+      return Response.json(body);
+    },
+  });
+  try {
+    const client = new Client("reader", { baseUrl: String(server.url) });
+    const [found, missing, invalid] = await client.lookupMany(rucs);
+    expect(found).toMatchObject({ status: "found", taxpayer: { streetType: "AV." } });
+    expect(missing).toEqual({ ruc: "99999999999", status: "not_found", taxpayer: null });
+    expect(invalid).toEqual({ ruc: "x", status: "invalid", taxpayer: null });
+    expect(received).toEqual([{ rucs }, { rucs }]);
+    for (const wrong of [
+      results.slice(1),
+      [results[1], results[0], results[2]],
+      [{ ...results[0], taxpayer: null }, results[1], results[2]],
+      [{ ...results[0], taxpayer: { ...row, ruc: "11111111111" } }, results[1], results[2]],
+    ]) {
+      body = { results: wrong };
+      // oxlint-disable-next-line no-await-in-loop
+      const error: unknown = await client.lookupMany(rucs).catch((e: unknown) => e);
+      expect(error).toMatchObject({ status: 200 });
+    }
+  } finally {
+    await server.stop(true);
+  }
+});
+
 test("list taxpayers in pages", async () => {
-  const row = {
-    ruc: "00123456789",
-    name: "Demo",
-    status: "ACTIVO",
-    condition: null,
-    ubigeo: null,
-    street_type: "AV.",
-    street_name: null,
-    zone_code: null,
-    zone_type: null,
-    number: null,
-    interior: null,
-    lot: null,
-    apartment: null,
-    block: null,
-    kilometer: null,
-  };
   const queries: string[] = [];
   let body: unknown = { items: [{ ...row, extra: true }], count: 1, total: 9, extra: true };
   const server = Bun.serve({

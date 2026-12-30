@@ -63,6 +63,7 @@ Every method takes a `context.Context` first.
 | Method | Scope | Result |
 | --- | --- | --- |
 | `Lookup(ctx, ruc)` | `Read` | The taxpayer |
+| `LookupMany(ctx, rucs)` | `Read` | One result for each of up to 100 RUCs, in the same order |
 | `ListTaxpayers(ctx, opts)` | `Read` | A page of the registry, with its `Items`, `Count` and `Total` |
 | `LatestSync(ctx)` | `Read` | The state of the running or most recent sync |
 | `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
@@ -80,6 +81,24 @@ Every value is text, exactly as SUNAT publishes it. `RUC`, `Name` and `Status` a
 value. The other fields are pointers, and are `nil` when the registry has no value:
 `Condition`, `Ubigeo`, `StreetType`, `StreetName`, `ZoneCode`, `ZoneType`, `Number`,
 `Interior`, `Lot`, `Apartment`, `Block` and `Kilometer`.
+
+### Look up several taxpayers
+
+`LookupMany` receives from 1 to 100 RUCs. An invalid or missing RUC does not affect the others:
+
+```go
+results, err := client.LookupMany(ctx, []string{"20131312955", "99999999999", "123"})
+if err != nil {
+	return err
+}
+for _, result := range results {
+	if result.Taxpayer != nil {
+		fmt.Println(result.RUC, result.Taxpayer.Name)
+	} else {
+		fmt.Println(result.RUC, result.Status) // LookupNotFound or LookupInvalid
+	}
+}
+```
 
 ### List the registry
 

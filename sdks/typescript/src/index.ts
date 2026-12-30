@@ -14,6 +14,7 @@ export type {
   Key,
   CreatedKey,
   ListTaxpayersOptions,
+  LookupResult,
   Scope,
   Sync,
   SyncProgress,
