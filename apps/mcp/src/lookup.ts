@@ -68,6 +68,8 @@ function explain(error: unknown, ruc: string): string {
   if (error instanceof ForbiddenError) return "The API key is not allowed to look up a RUC.";
   if (error instanceof APIError && error.code === "no_data")
     return "The registry has not been loaded yet. Try again in a few minutes.";
+  if (error instanceof APIError && error.code === "rate_limited")
+    return "The API key has reached its limit of requests per minute. Try again in a minute.";
   const cause = error instanceof Error && error.cause ? ` (${String(error.cause)})` : "";
   console.error(`lookup failed: ${String(error)}${cause}`);
   if (error instanceof APIError)

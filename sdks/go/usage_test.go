@@ -12,7 +12,7 @@ import (
 
 func TestUsage(t *testing.T) {
 	const id = "0123456789abcdef0123456789abcdef"
-	const key = `"id":"` + id + `","scope":"read","name":"demo","owner":"user-1","created_at":"2026-01-01T00:00:00Z","last_used_at":null,"revoked_at":null`
+	const key = `"id":"` + id + `","scope":"read","name":"demo","owner":"user-1","requests_per_minute":60,"expires_at":"2027-01-01T00:00:00Z","created_at":"2026-01-01T00:00:00Z","last_used_at":null,"revoked_at":null`
 	const counts = `"requests":2,"errors":1,"rucs":3,"average_latency_ms":1.5`
 	const empty = `"requests":0,"errors":0,"rucs":0,"average_latency_ms":null`
 	var requests []string
@@ -38,8 +38,9 @@ func TestUsage(t *testing.T) {
 	defer server.Close()
 	c, ctx := NewClient("owner", WithBaseURL(server.URL)), t.Context()
 
-	created, err := c.CreateKey(ctx, "demo", Read, WithOwner("user-1"))
-	if err != nil || created.Owner == nil || *created.Owner != "user-1" || created.CreatedAt == nil {
+	expiry := time.Date(2027, 1, 1, 0, 0, 0, 0, time.UTC)
+	created, err := c.CreateKey(ctx, "demo", Read, WithOwner("user-1"), WithRequestsPerMinute(60), WithExpiry(expiry))
+	if err != nil || created.Owner == nil || *created.Owner != "user-1" || created.CreatedAt == nil || *created.RequestsPerMinute != 60 || !created.ExpiresAt.Equal(expiry) {
 		t.Fatalf("create: %+v, %v", created, err)
 	}
 	page, err := c.ListUsage(ctx, UsageOptions{UsageRange{"2026-01-01", "2026-01-31", "America/Lima"}, "user-1", 1, 2})
@@ -54,7 +55,7 @@ func TestUsage(t *testing.T) {
 		t.Errorf("point = %+v", p)
 	}
 	want := []string{
-		`/v1/keys{"name":"demo","owner":"user-1","scope":"read"}`,
+		`/v1/keys{"expires_at":"2027-01-01T00:00:00Z","name":"demo","owner":"user-1","requests_per_minute":60,"scope":"read"}`,
 		"/v1/usage?from=2026-01-01&limit=1&offset=2&owner=user-1&timezone=America%2FLima&to=2026-01-31",
 		"/v1/usage/" + id + "?interval=hour",
 	}

@@ -46,6 +46,9 @@ type Key struct {
 	Scope Scope
 	// Owner is who uses the key, as whoever created it calls them. It may be empty.
 	Owner string
+	// RequestsPerMinute is zero if the key has no limit.
+	RequestsPerMinute int
+	ExpiresAt         time.Time // zero if never
 	// CreatedAt is zero for the keys of version 0.1.0, which did not record it.
 	CreatedAt  time.Time
 	LastUsedAt time.Time // zero if never
@@ -59,6 +62,7 @@ type Store struct {
 
 	mu      sync.Mutex // guards pending
 	pending pending
+	limiter limiter
 
 	flushing sync.Mutex // orders flushes, and guards purged
 	purged   time.Time
@@ -85,27 +89,17 @@ func Open(ctx context.Context, registry, owner string) (*Store, error) {
 	}
 	s := &Store{
 		db: db, owner: sha256.Sum256([]byte(owner)), now: time.Now, pending: newPending(),
-		stop: make(chan struct{}), stopped: make(chan struct{}),
+		limiter: limiter{full: map[string]time.Time{}},
+		stop:    make(chan struct{}), stopped: make(chan struct{}),
 	}
 	go s.flushEvery(flushInterval)
 	return s, nil
 }
 
-// migrate brings the file to version 1. Version 0 is a new file or that of release 0.1.0.
-func migrate(ctx context.Context, db *sql.DB) error {
-	tx, err := db.BeginTx(ctx, nil)
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback()
-	var version int
-	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
-		return err
-	}
-	if version >= 1 {
-		return nil
-	}
-	for _, statement := range []string{
+// migrations has the statements that bring the file from each version to the next one.
+// Version 0 is a new file or that of release 0.1.0.
+var migrations = [][]string{
+	{
 		`CREATE TABLE IF NOT EXISTS api_keys (
 			id TEXT PRIMARY KEY NOT NULL, name TEXT NOT NULL,
 			scope TEXT NOT NULL CHECK(scope IN ('read','write')),
@@ -120,11 +114,35 @@ func migrate(ctx context.Context, db *sql.DB) error {
 			requests INTEGER NOT NULL, errors INTEGER NOT NULL, rucs INTEGER NOT NULL,
 			latency_us INTEGER NOT NULL, PRIMARY KEY (key_id, hour, operation)
 		) WITHOUT ROWID`,
-		"PRAGMA user_version = 1",
-	} {
-		if _, err := tx.ExecContext(ctx, statement); err != nil {
-			return err
+	},
+	{
+		"ALTER TABLE api_keys ADD COLUMN expires_at INTEGER",
+		"ALTER TABLE api_keys ADD COLUMN requests_per_minute INTEGER NOT NULL DEFAULT 0",
+	},
+}
+
+func migrate(ctx context.Context, db *sql.DB) error {
+	tx, err := db.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	var version int
+	if err := tx.QueryRowContext(ctx, "PRAGMA user_version").Scan(&version); err != nil {
+		return err
+	}
+	if version >= len(migrations) {
+		return nil
+	}
+	for _, statements := range migrations[version:] {
+		for _, statement := range statements {
+			if _, err := tx.ExecContext(ctx, statement); err != nil {
+				return err
+			}
 		}
+	}
+	if _, err := tx.ExecContext(ctx, fmt.Sprintf("PRAGMA user_version = %d", len(migrations))); err != nil {
+		return err
 	}
 	return tx.Commit()
 }
@@ -142,55 +160,69 @@ func (s *Store) Close() error {
 	return err
 }
 
-func (s *Store) Create(ctx context.Context, name string, scope Scope, owner string) (Key, string, error) {
+// Create saves a key with the name, scope, owner, limit and expiry of input, and returns it
+// with its secret.
+func (s *Store) Create(ctx context.Context, input Key) (Key, string, error) {
 	var buf [48]byte
 	if _, err := rand.Read(buf[:]); err != nil {
 		return Key{}, "", err
 	}
-	key := Key{ID: hex.EncodeToString(buf[:16]), Name: name, Scope: scope, Owner: owner, CreatedAt: s.now().UTC().Truncate(time.Second)}
+	key := Key{
+		ID: hex.EncodeToString(buf[:16]), Name: input.Name, Scope: input.Scope, Owner: input.Owner,
+		RequestsPerMinute: input.RequestsPerMinute, CreatedAt: s.now().UTC().Truncate(time.Second),
+	}
+	var expires sql.NullInt64
+	if !input.ExpiresAt.IsZero() {
+		expires = sql.NullInt64{Int64: input.ExpiresAt.Unix(), Valid: true}
+		key.ExpiresAt = unix(expires)
+	}
 	// The public ID selects one candidate. Only the digest verifies the secret.
 	secret := key.ID + "." + hex.EncodeToString(buf[16:])
 	digest := sha256.Sum256([]byte(secret))
-	_, err := s.db.ExecContext(ctx, "INSERT INTO api_keys (id,name,scope,digest,owner,created_at) VALUES (?,?,?,?,?,?)",
-		key.ID, name, scope, digest[:], owner, key.CreatedAt.Unix())
+	_, err := s.db.ExecContext(ctx, `INSERT INTO api_keys (id,name,scope,digest,owner,created_at,expires_at,requests_per_minute)
+		VALUES (?,?,?,?,?,?,?,?)`,
+		key.ID, key.Name, key.Scope, digest[:], key.Owner, key.CreatedAt.Unix(), expires, key.RequestsPerMinute)
 	if err != nil {
 		return Key{}, "", err
 	}
 	return key, secret, nil
 }
 
-// Authenticate checks the current table on every request so revocation is immediate. The
-// owner key has no ID. The scope is empty if the secret is not valid.
-func (s *Store) Authenticate(ctx context.Context, secret string) (id string, scope Scope, err error) {
+// Authenticate checks the current table on every request, so that revocation and expiry are
+// immediate. The owner key has no ID, limit or expiry. It returns no scope if the secret is
+// not valid.
+func (s *Store) Authenticate(ctx context.Context, secret string) (Key, error) {
 	digest := sha256.Sum256([]byte(secret))
 	if subtle.ConstantTimeCompare(digest[:], s.owner[:]) == 1 {
-		return "", Admin, nil
+		return Key{Scope: Admin}, nil
 	}
 	id, _, ok := strings.Cut(secret, ".")
 	if !ok || len(id) != 32 {
-		return "", "", nil
+		return Key{}, nil
 	}
 	var stored []byte
-	err = s.db.QueryRowContext(ctx, "SELECT scope,digest FROM api_keys WHERE id=? AND revoked_at IS NULL", id).Scan(&scope, &stored)
+	key, err := scanKey(s.db.QueryRowContext(ctx, "SELECT "+keyColumns+`,digest FROM api_keys
+		WHERE id=? AND revoked_at IS NULL AND (expires_at IS NULL OR expires_at>?)`, id, s.now().Unix()), &stored)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", nil
+		return Key{}, nil
 	}
 	if err != nil {
-		return "", "", err
+		return Key{}, err
 	}
 	if subtle.ConstantTimeCompare(digest[:], stored) != 1 {
-		return "", "", nil
+		return Key{}, nil
 	}
-	return id, scope, nil
+	return key, nil
 }
 
-const keyColumns = "id,name,scope,owner,created_at,last_used_at,revoked_at"
+const keyColumns = "id,name,scope,owner,requests_per_minute,expires_at,created_at,last_used_at,revoked_at"
 
 // scanKey reads keyColumns, followed by any other columns.
 func scanKey(row interface{ Scan(...any) error }, more ...any) (Key, error) {
 	var key Key
-	var created, used, revoked sql.NullInt64
-	err := row.Scan(append([]any{&key.ID, &key.Name, &key.Scope, &key.Owner, &created, &used, &revoked}, more...)...)
+	var expires, created, used, revoked sql.NullInt64
+	err := row.Scan(append([]any{&key.ID, &key.Name, &key.Scope, &key.Owner, &key.RequestsPerMinute, &expires, &created, &used, &revoked}, more...)...)
+	key.ExpiresAt = unix(expires)
 	key.CreatedAt, key.LastUsedAt, key.RevokedAt = unix(created), unix(used), unix(revoked)
 	return key, err
 }
@@ -202,7 +234,7 @@ func unix(seconds sql.NullInt64) time.Time {
 	return time.Unix(seconds.Int64, 0).UTC()
 }
 
-// List returns the active keys in creation order.
+// List returns the keys that are not revoked, also the expired ones, in creation order.
 func (s *Store) List(ctx context.Context) ([]Key, error) {
 	rows, err := s.db.QueryContext(ctx, "SELECT "+keyColumns+" FROM api_keys WHERE revoked_at IS NULL ORDER BY rowid")
 	if err != nil {
@@ -223,5 +255,6 @@ func (s *Store) List(ctx context.Context) ([]Key, error) {
 // Revoke disables a key for good. The key stays, without its digest, for its usage.
 func (s *Store) Revoke(ctx context.Context, id string) error {
 	_, err := s.db.ExecContext(ctx, "UPDATE api_keys SET revoked_at=?, digest=x'' WHERE id=? AND revoked_at IS NULL", s.now().Unix(), id)
+	s.limiter.forget(id)
 	return err
 }

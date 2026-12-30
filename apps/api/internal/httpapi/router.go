@@ -5,7 +5,9 @@ import (
 	"encoding/json"
 	"io"
 	"log/slog"
+	"math"
 	"net/http"
+	"strconv"
 	"strings"
 	"time"
 
@@ -66,38 +68,42 @@ func (a api) require(required keys.Scope, next http.HandlerFunc) http.HandlerFun
 	return a.count(required, "", next)
 }
 
-// count is like require, and also records the usage of the key under the name of the
-// operation. Reading the state of a sync is not usage: the MCP server does it to check
+// count is like require, and also applies the limit of the key and records its usage under
+// the name of the operation. Reading the state of a sync is not usage: the MCP server does it to check
 // a key, and dashboards do it all the time.
 func (a api) count(required keys.Scope, operation string, next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		w.Header().Set("Cache-Control", "no-store")
 		headers := r.Header.Values("Authorization")
-		var id string
-		var scope keys.Scope
+		var key keys.Key
 		if len(headers) == 1 {
 			scheme, token, ok := strings.Cut(headers[0], " ")
 			if ok && strings.EqualFold(scheme, "Bearer") && token != "" {
 				var err error
-				id, scope, err = a.store.Authenticate(r.Context(), token)
+				key, err = a.store.Authenticate(r.Context(), token)
 				if err != nil {
 					internalError(w, r, err)
 					return
 				}
 			}
 		}
-		if scope == "" {
+		if key.Scope == "" {
 			w.Header().Set("WWW-Authenticate", "Bearer")
 			writeError(w, http.StatusUnauthorized, "unauthorized", "A valid API key is required.")
 			return
 		}
-		if id != "" && operation != "" {
+		if key.ID != "" && operation != "" {
 			m := &meter{ResponseWriter: w, operation: operation}
 			w = m
 			start := time.Now()
-			defer func() { a.store.Record(id, m.operation, m.failed(), m.rucs, time.Since(start)) }()
+			defer func() { a.store.Record(key.ID, m.operation, m.failed(), m.rucs, time.Since(start)) }()
+			if wait := a.store.Allow(key); wait > 0 {
+				w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(wait.Seconds()))))
+				writeError(w, http.StatusTooManyRequests, "rate_limited", "The API key has reached its limit of requests per minute.")
+				return
+			}
 		}
-		if !scope.Allows(required) {
+		if !key.Scope.Allows(required) {
 			writeError(w, http.StatusForbidden, "forbidden", "Insufficient API key scope.")
 			return
 		}

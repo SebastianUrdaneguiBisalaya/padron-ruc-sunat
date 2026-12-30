@@ -42,6 +42,7 @@ const api = Bun.serve({
     lookups.push(`${key} ${pathname}`);
     if (pathname === "/v1/ruc/00123456789") return Response.json(taxpayer);
     if (pathname === "/v1/ruc/20000000000") return failure(503, "no_data");
+    if (pathname === "/v1/ruc/20000000003") return failure(429, "rate_limited");
     if (pathname === "/v1/ruc/20000000001") return failure(500, "internal_error");
     if (pathname === "/v1/ruc/20000000002") return failure(401, "unauthorized");
     return failure(404, "ruc_not_found");
@@ -136,6 +137,7 @@ test("explains each failure as a tool error", async () => {
     for (const [ruc, message] of [
       ["99999999999", "The RUC 99999999999 is not in the registry."],
       ["20000000000", "The registry has not been loaded yet."],
+      ["20000000003", "The API key has reached its limit"],
       ["20000000001", "The registry API failed (HTTP 500)."],
       ["20000000002", "The API key is not valid."],
       ["123", "The RUC must have exactly 11 digits."],

@@ -22,7 +22,14 @@ test("manage keys and retry a throttled list", async () => {
     const client = new Client("owner", { baseUrl: String(server.url) });
     expect((await client.createKey("demo", "write")).secret).toBe("once");
     // As version 0.1.0 of the API answers.
-    const missing = { owner: null, createdAt: null, lastUsedAt: null, revokedAt: null };
+    const missing = {
+      requestsPerMinute: null,
+      expiresAt: null,
+      owner: null,
+      createdAt: null,
+      lastUsedAt: null,
+      revokedAt: null,
+    };
     expect(await client.listKeys()).toEqual([{ ...key, ...missing }]);
     await client.revokeKey(key.id);
   } finally {
@@ -400,6 +407,8 @@ test("usage of the keys", async () => {
     name: "demo",
     scope: "read",
     owner: "user-1",
+    requests_per_minute: 60,
+    expires_at: "2027-01-01T00:00:00Z",
     created_at: "2026-01-01T00:00:00Z",
     last_used_at: "2026-01-02T00:00:00Z",
     revoked_at: null,
@@ -434,12 +443,20 @@ test("usage of the keys", async () => {
       name: "demo",
       scope: "read",
       owner: "user-1",
+      requestsPerMinute: 60,
+      expiresAt: new Date("2027-01-01T00:00:00Z"),
       createdAt: new Date("2026-01-01T00:00:00Z"),
       lastUsedAt: new Date("2026-01-02T00:00:00Z"),
       revokedAt: null,
     } as const;
     const usage = { requests: 2, errors: 1, rucs: 3, averageLatencyMs: 1.5 };
-    expect(await client.createKey("demo", "read", { owner: "user-1" })).toEqual({
+    expect(
+      await client.createKey("demo", "read", {
+        owner: "user-1",
+        requestsPerMinute: 60,
+        expiresAt: new Date("2027-01-01T00:00:00Z"),
+      }),
+    ).toEqual({
       ...want,
       secret: "once",
     });
@@ -468,7 +485,7 @@ test("usage of the keys", async () => {
       ],
     });
     expect(requests).toEqual([
-      '/v1/keys{"name":"demo","scope":"read","owner":"user-1"}',
+      '/v1/keys{"name":"demo","scope":"read","owner":"user-1","requests_per_minute":60,"expires_at":"2027-01-01T00:00:00.000Z"}',
       "/v1/usage?from=2026-01-01&to=2026-01-31&timezone=America%2FLima&owner=user-1&limit=1&offset=0",
       "/v1/usage/" + id + "?interval=hour",
     ]);

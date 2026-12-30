@@ -168,7 +168,7 @@ export interface Sync {
 }
 
 const idSchema = z.string().regex(/^[0-9a-f]{32}$/);
-// Version 0.1.0 of the API does not send the dates or the owner.
+// Version 0.1.0 of the API does not send the optional fields.
 const dateSchema = z.iso
   .datetime({ offset: true })
   .nullish()
@@ -181,6 +181,12 @@ const keyFields = z.object({
     .string()
     .nullish()
     .transform((owner) => owner ?? null),
+  requests_per_minute: z
+    .int()
+    .positive()
+    .nullish()
+    .transform((limit) => limit ?? null),
+  expires_at: dateSchema,
   created_at: dateSchema,
   last_used_at: dateSchema,
   revoked_at: dateSchema,
@@ -190,6 +196,8 @@ const toKey = (key: z.output<typeof keyFields>): Key => ({
   name: key.name,
   scope: key.scope,
   owner: key.owner,
+  requestsPerMinute: key.requests_per_minute,
+  expiresAt: key.expires_at,
   createdAt: key.created_at,
   lastUsedAt: key.last_used_at,
   revokedAt: key.revoked_at,
@@ -207,6 +215,10 @@ export interface Key {
   scope: Scope;
   /** Who uses the key. Null if it belongs to nobody in particular. */
   owner: string | null;
+  /** Null without a limit. */
+  requestsPerMinute: number | null;
+  /** Null if the key does not expire. */
+  expiresAt: Date | null;
   /** Null for keys created by version 0.1.0 of the API. */
   createdAt: Date | null;
   /** Null if it has not been used. */
@@ -220,6 +232,10 @@ export interface CreateKeyOptions {
    * Leave it out for a key that several people share.
    */
   owner?: string;
+  /** Up to 1000000. A key over its limit gets the status 429. Default: no limit. */
+  requestsPerMinute?: number;
+  /** When the key stops working. Default: never. */
+  expiresAt?: Date;
 }
 export interface CreatedKey extends Key {
   /** What clients send as API key. It cannot be retrieved again. */
@@ -525,14 +541,20 @@ export class Client {
       "/v1/keys",
       201,
       signal,
-      JSON.stringify({ name, scope, owner: options.owner }),
+      JSON.stringify({
+        name,
+        scope,
+        owner: options.owner,
+        requests_per_minute: options.requestsPerMinute,
+        expires_at: options.expiresAt,
+      }),
     );
     const result = createdSchema.safeParse(data);
     if (!result.success) throw new APIError(201);
     return result.data;
   }
 
-  /** Returns the active keys, without their secrets. Needs the owner key. */
+  /** Returns the keys that are not revoked, without their secrets. Needs the owner key. */
   async listKeys(signal?: AbortSignal): Promise<Key[]> {
     const data = await this.#request("GET", "/v1/keys", 200, signal);
     const result = z.array(keySchema).safeParse(data);

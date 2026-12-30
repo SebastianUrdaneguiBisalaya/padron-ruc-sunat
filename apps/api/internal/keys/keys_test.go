@@ -8,6 +8,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -49,7 +50,7 @@ func open(t *testing.T, path string) (*Store, *clock) {
 
 func create(t *testing.T, s *Store, owner string) (Key, string) {
 	t.Helper()
-	key, secret, err := s.Create(t.Context(), "test", Read, owner)
+	key, secret, err := s.Create(t.Context(), Key{Name: "test", Scope: Read, Owner: owner})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -89,8 +90,8 @@ func TestConcurrentUsage(t *testing.T) {
 	for range workers {
 		writers.Go(func() {
 			for i := range each {
-				if id, _, err := s.Authenticate(t.Context(), secret); err != nil || id != key.ID {
-					t.Errorf("authenticate: %q, %v", id, err)
+				if got, err := s.Authenticate(t.Context(), secret); err != nil || got.ID != key.ID {
+					t.Errorf("authenticate: %+v, %v", got, err)
 				}
 				s.Record(key.ID, "lookup", i%2 == 0, 3, time.Millisecond)
 			}
@@ -157,8 +158,8 @@ func TestListUsage(t *testing.T) {
 	if err := s.Revoke(ctx, shared.ID); err != nil {
 		t.Fatal(err)
 	}
-	if id, scope, err := s.Authenticate(ctx, secret); id != "" || scope != "" || err != nil {
-		t.Errorf("a revoked key works: %q %q %v", id, scope, err)
+	if got, err := s.Authenticate(ctx, secret); got != (Key{}) || err != nil {
+		t.Errorf("a revoked key works: %+v, %v", got, err)
 	}
 
 	hour := start.Truncate(time.Hour)
@@ -244,8 +245,8 @@ func TestMigration(t *testing.T) {
 	}
 	for range 2 { // the second time there is nothing to migrate
 		s, _ := open(t, path)
-		if got, scope, err := s.Authenticate(ctx, id+".secret"); got != id || scope != Write || err != nil {
-			t.Fatalf("authenticate: %q %q %v", got, scope, err)
+		if got, err := s.Authenticate(ctx, id+".secret"); got.ID != id || got.Scope != Write || got.RequestsPerMinute != 0 || err != nil {
+			t.Fatalf("authenticate: %+v, %v", got, err)
 		}
 		s.Record(id, "lookup", false, 1, 0)
 		if list, err := s.List(ctx); err != nil || len(list) != 1 || list[0].Name != "old" || !list[0].CreatedAt.IsZero() || list[0].Owner != "" {
@@ -258,5 +259,76 @@ func TestMigration(t *testing.T) {
 	s, _ := open(t, path)
 	if got := usage(t, s, id); got.Requests != 2 {
 		t.Errorf("usage = %+v", got)
+	}
+}
+
+func TestExpiry(t *testing.T) {
+	ctx := t.Context()
+	s, c := open(t, filepath.Join(t.TempDir(), "live.db"))
+	key, secret, err := s.Create(ctx, Key{Name: "test", Scope: Read, ExpiresAt: start.Add(time.Minute)})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tt := range []struct {
+		after time.Duration
+		valid bool
+	}{{time.Minute - time.Nanosecond, true}, {time.Minute, false}, {time.Hour, false}} {
+		c.set(start.Add(tt.after))
+		if got, err := s.Authenticate(ctx, secret); err != nil || (got.ID == key.ID) != tt.valid || (got.Scope == "") == tt.valid {
+			t.Errorf("after %v: %+v, %v", tt.after, got, err)
+		}
+	}
+	if list, err := s.List(ctx); err != nil || len(list) != 1 || !list[0].ExpiresAt.Equal(start.Add(time.Minute)) {
+		t.Errorf("list: %+v, %v", list, err)
+	}
+}
+
+func TestLimit(t *testing.T) {
+	s, c := open(t, filepath.Join(t.TempDir(), "live.db"))
+	key := Key{ID: "a", RequestsPerMinute: 4} // one every 15 seconds
+	take := func(want time.Duration) {
+		t.Helper()
+		if got := s.Allow(key); got != want {
+			t.Errorf("wait = %v, want %v", got, want)
+		}
+	}
+	for range 4 {
+		take(0)
+	}
+	take(15 * time.Second)
+	take(15 * time.Second) // a rejected request takes nothing
+	if wait := s.Allow(Key{ID: "b", RequestsPerMinute: 1}); wait != 0 {
+		t.Errorf("another key waits %v", wait)
+	}
+	for range 100 {
+		if wait := s.Allow(Key{ID: "c"}); wait != 0 {
+			t.Fatal("a key without a limit is limited")
+		}
+	}
+	c.set(start.Add(10 * time.Second))
+	take(5 * time.Second)
+	c.set(start.Add(15 * time.Second))
+	take(0)
+	take(15 * time.Second)
+	c.set(start.Add(time.Hour)) // it never accumulates more than the limit
+	for range 4 {
+		take(0)
+	}
+	take(15 * time.Second)
+
+	var allowed atomic.Int32
+	var group sync.WaitGroup
+	for range 8 {
+		group.Go(func() {
+			for range 500 {
+				if s.Allow(Key{ID: "d", RequestsPerMinute: 700}) == 0 {
+					allowed.Add(1)
+				}
+			}
+		})
+	}
+	group.Wait()
+	if allowed.Load() != 700 {
+		t.Errorf("%d concurrent requests allowed, want 700", allowed.Load())
 	}
 }

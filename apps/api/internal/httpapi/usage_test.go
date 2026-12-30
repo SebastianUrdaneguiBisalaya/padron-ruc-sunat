@@ -88,7 +88,7 @@ func TestUsage(t *testing.T) {
 		w := request(router, "GET", "/v1/usage"+query, ownerKey, "")
 		if w.Code != 200 || json.Unmarshal(w.Body.Bytes(), &page) != nil || page.Items == nil || page.Count != total || page.Total != total || len(page.Items) != total {
 			t.Errorf("%q: %d %s", query, w.Code, w.Body)
-		} else if total == 1 && (page.Items[0].Requests != 7 || page.Items[0].Key["id"] != key.ID || len(page.Items[0].Key) != 7) {
+		} else if total == 1 && (page.Items[0].Requests != 7 || page.Items[0].Key["id"] != key.ID || len(page.Items[0].Key) != 9) {
 			t.Errorf("%q: %s", query, w.Body)
 		}
 	}

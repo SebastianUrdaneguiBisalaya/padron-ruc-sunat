@@ -69,7 +69,7 @@ Every method takes a `context.Context` first.
 | `WatchSync(ctx)` | `Read` | An iterator with the state of the running sync, until it ends |
 | `StartSync(ctx)` | `Write` | The state of the sync that was started in the background |
 | `CreateKey(ctx, name, scope, opts...)` | Owner key | The new key, with its `Secret` |
-| `ListKeys(ctx)` | Owner key | The active keys, without their secrets |
+| `ListKeys(ctx)` | Owner key | The keys that are not revoked, without their secrets |
 | `RevokeKey(ctx, id)` | Owner key | Only an error. It does not fail if the key no longer exists. |
 | `ListUsage(ctx, opts)` | Owner key | A page of the active and revoked keys with their usage |
 | `KeyUsage(ctx, id, opts)` | Owner key | The usage of a key by operation and by day or hour |
@@ -168,6 +168,14 @@ fmt.Println(key.ID, key.Secret) // The secret cannot be retrieved again.
 return admin.RevokeKey(ctx, key.ID)
 ```
 
+A key can have a limit of requests per minute and an expiry date. By default it has neither:
+
+```go
+key, err = admin.CreateKey(ctx, "partner", peruruc.Read,
+	peruruc.WithRequestsPerMinute(60),
+	peruruc.WithExpiry(time.Now().AddDate(1, 0, 0)))
+```
+
 ### See the usage of the keys
 
 The owner is optional: it says who uses the key, to filter the usage. Leave it out for a key
@@ -206,7 +214,7 @@ in UTC. `Interval: peruruc.Hourly` returns a point for each hour, in up to 31 da
 | --- | --- |
 | `ErrInvalidRUC` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
 | `ErrNotFound` | The RUC or the key does not exist, or no sync has run yet |
-| `ErrUnauthorized` | The key is missing, unknown or revoked |
+| `ErrUnauthorized` | The key is missing, unknown, revoked or expired |
 | `ErrForbidden` | The key does not have the required scope |
 | `*APIError` | Any unexpected response, including those that match the errors above |
 | `*NetworkError` | The service could not be reached or did not answer in time. It wraps the cause. |
@@ -236,7 +244,8 @@ If the context ends, the methods return its error.
 | `WithHTTPClient` | A new client | Your own `*http.Client`, for example to change the transport. Redirects are always disabled. |
 
 Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
-The SDK waits longer after each attempt and respects `Retry-After`. `StartSync` and
+The SDK waits longer after each attempt and respects `Retry-After`. If that wait is longer than the timeout, it fails
+without waiting: a key over its limit gets an API error with status 429 and code `rate_limited`. `StartSync` and
 `CreateKey` are never repeated.
 
 ## Links

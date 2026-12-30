@@ -2,7 +2,7 @@ import asyncio
 import json
 import time
 from collections.abc import AsyncIterator, Callable, Iterator, Mapping
-from datetime import date, datetime, timezone
+from datetime import date, datetime, timedelta, timezone
 
 import httpx
 import pytest
@@ -26,7 +26,9 @@ from peru_ruc_lookup import (
 def test_keys() -> None:
     key = {"id": "a" * 32, "scope": "read", "name": "demo"}
     # As version 0.1.0 of the API answers.
-    missing = dict.fromkeys(["owner", "created_at", "last_used_at", "revoked_at"])
+    missing = dict.fromkeys(
+        ["owner", "requests_per_minute", "expires_at", "created_at", "last_used_at", "revoked_at"]
+    )
 
     def handle(req: httpx.Request) -> httpx.Response:
         assert req.headers["Authorization"] == "Bearer owner"
@@ -567,6 +569,8 @@ def test_usage(asynchronous: bool) -> None:
         "name": "demo",
         "scope": "read",
         "owner": "user-1",
+        "requests_per_minute": 60,
+        "expires_at": "2027-01-01T00:00:00Z",
         "created_at": "2026-01-01T00:00:00Z",
         "last_used_at": None,
         "revoked_at": None,
@@ -589,6 +593,7 @@ def test_usage(asynchronous: bool) -> None:
             200, json={"key": key, **counts, "operations": operations, "points": points}
         )
 
+    expiry = datetime(2026, 12, 31, 19, tzinfo=timezone(timedelta(hours=-5)))
     first, last = date(2026, 1, 1), date(2026, 1, 31)
 
     async def run() -> tuple[str | None, UsagePage, KeyUsageDetail]:
@@ -596,7 +601,9 @@ def test_usage(asynchronous: bool) -> None:
             async with AsyncClient(
                 "owner", http_client=httpx.AsyncClient(transport=httpx.MockTransport(handle))
             ) as sdk:
-                created = await sdk.create_key("demo", "read", owner="user-1")
+                created = await sdk.create_key(
+                    "demo", "read", owner="user-1", requests_per_minute=60, expires_at=expiry
+                )
                 page = await sdk.list_usage(
                     from_=first, to=last, timezone="America/Lima", owner="user-1", limit=1, offset=0
                 )
@@ -604,7 +611,9 @@ def test_usage(asynchronous: bool) -> None:
         with Client(
             "owner", http_client=httpx.Client(transport=httpx.MockTransport(handle))
         ) as client:
-            created = client.create_key("demo", "read", owner="user-1")
+            created = client.create_key(
+                "demo", "read", owner="user-1", requests_per_minute=60, expires_at=expiry
+            )
             page = client.list_usage(
                 from_=first, to=last, timezone="America/Lima", owner="user-1", limit=1, offset=0
             )
@@ -619,7 +628,15 @@ def test_usage(asynchronous: bool) -> None:
     assert detail.points[0].start == datetime(2026, 1, 1, 5, tzinfo=timezone.utc)
     assert detail.points[0].average_latency_ms is None
     assert requests[0].startswith("/v1/keys")
-    assert json.loads(requests[0].removeprefix("/v1/keys"))["owner"] == "user-1"
+    assert json.loads(requests[0].removeprefix("/v1/keys")) == {
+        "name": "demo",
+        "scope": "read",
+        "owner": "user-1",
+        "requests_per_minute": 60,
+        "expires_at": "2027-01-01T00:00:00+00:00",
+    }
+    assert page.items[0].key.expires_at == expiry
+    assert page.items[0].key.requests_per_minute == 60
     assert requests[1:] == [
         "/v1/usage?from=2026-01-01&to=2026-01-31&timezone=America%2FLima&owner=user-1&limit=1&offset=0",
         f"/v1/usage/{key_id}?interval=hour",

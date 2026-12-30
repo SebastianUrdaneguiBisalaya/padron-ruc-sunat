@@ -65,8 +65,8 @@ Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when
 | `latest_sync()` | `read` | The state of the running or most recent sync |
 | `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
 | `start_sync()` | `write` | The state of the sync that was started in the background |
-| `create_key(name, scope, owner)` | Owner key | The new key, with its `secret` |
-| `list_keys()` | Owner key | The active keys, without their secrets |
+| `create_key(name, scope, owner, requests_per_minute, expires_at)` | Owner key | The new key, with its `secret` |
+| `list_keys()` | Owner key | The keys that are not revoked, without their secrets |
 | `revoke_key(key_id)` | Owner key | Nothing. It does not fail if the key no longer exists. |
 | `list_usage(from_, to, timezone, owner, limit, offset)` | Owner key | A page of the active and revoked keys with their usage. Pass the arguments by name. |
 | `key_usage(key_id, from_, to, timezone, interval)` | Owner key | The usage of a key by operation and by day or hour |
@@ -145,6 +145,19 @@ with Client(os.environ["API_ADMIN_KEY"]) as admin:
     admin.revoke_key(key.id)
 ```
 
+A key can have a limit of requests per minute and an expiry date. By default it has neither:
+
+```python
+from datetime import datetime, timezone
+
+admin.create_key(
+    "partner",
+    "read",
+    requests_per_minute=60,
+    expires_at=datetime(2027, 12, 31, tzinfo=timezone.utc),
+)
+```
+
 ### See the usage of the keys
 
 The `owner` is optional: it says who uses the key, to filter the usage. Leave it out for a key
@@ -175,7 +188,7 @@ in UTC. `interval="hour"` returns a point for each hour, in up to 31 days.
 | --- | --- |
 | `InvalidRUCError` | The RUC does not have exactly 11 digits. It is checked before sending the request. |
 | `NotFoundError` | The RUC or the key does not exist, or no sync has run yet |
-| `UnauthorizedError` | The key is missing, unknown or revoked |
+| `UnauthorizedError` | The key is missing, unknown, revoked or expired |
 | `ForbiddenError` | The key does not have the required scope |
 | `APIError` | Any other unexpected response |
 | `NetworkError` | The service could not be reached or did not answer in time. See `__cause__`. |
@@ -204,7 +217,8 @@ except APIError as error:
 | `http_client` | A new client | Your own `httpx.Client` or `httpx.AsyncClient`, for example to use a proxy. The SDK does not close it. |
 
 Requests that fail because of the network, or with HTTP 429 or 5xx, are tried up to three times.
-The SDK waits longer after each attempt and respects `Retry-After`. `start_sync` and
+The SDK waits longer after each attempt and respects `Retry-After`. If that wait is longer than the timeout, it fails
+without waiting: a key over its limit gets an API error with status 429 and code `rate_limited`. `start_sync` and
 `create_key` are never repeated.
 
 The SDK does not log. It does not read environment variables, including those that configure

@@ -64,6 +64,7 @@ paths:
               schema: { $ref: '#/components/schemas/TaxpayerPage' }
         '400': { $ref: '#/components/responses/InvalidPage' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoSearch' }
   /v1/ruc/batch:
@@ -104,6 +105,7 @@ paths:
                     items: { $ref: '#/components/schemas/LookupResult' }
         '400': { $ref: '#/components/responses/InvalidBatch' }
         '401': { $ref: '#/components/responses/Unauthorized' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoData' }
   /v1/ruc/{ruc}:
@@ -127,6 +129,7 @@ paths:
         '400': { $ref: '#/components/responses/InvalidRUC' }
         '401': { $ref: '#/components/responses/Unauthorized' }
         '404': { $ref: '#/components/responses/MissingRUC' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoData' }
   /v1/syncs:
@@ -148,6 +151,7 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '403': { $ref: '#/components/responses/Forbidden' }
         '409': { $ref: '#/components/responses/SyncRunning' }
+        '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/ShuttingDown' }
   /v1/syncs/latest:
@@ -195,7 +199,7 @@ paths:
       operationId: listKeys
       responses:
         '200':
-          description: Active issued keys in creation order
+          description: Issued keys that are not revoked, also the expired ones, in creation order
           content:
             application/json:
               schema:
@@ -328,7 +332,7 @@ components:
       schema: { type: string, default: UTC, example: America/Lima }
   responses:
     Unauthorized:
-      description: Missing, unknown or revoked credential (unauthorized)
+      description: Missing, unknown, revoked or expired credential (unauthorized)
       headers:
         WWW-Authenticate:
           schema: { type: string, const: Bearer }
@@ -341,7 +345,7 @@ components:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
     InvalidKey:
-      description: Invalid JSON structure or size (invalid_body), or invalid name, scope or owner (invalid_key)
+      description: Invalid JSON structure or size (invalid_body), or invalid name, scope, owner, limit or expiry (invalid_key)
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
@@ -410,6 +414,15 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    RateLimited:
+      description: The key has reached its limit of requests per minute (rate_limited)
+      headers:
+        Retry-After:
+          description: Seconds until the next request is allowed, from 1 to 60
+          schema: { type: integer, example: 3 }
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InternalError:
       description: Unexpected server failure (internal_error)
       content:
@@ -446,6 +459,7 @@ components:
             - key_not_found
             - route_not_found
             - method_not_allowed
+            - rate_limited
             - internal_error
             - no_data
             - search_unavailable
@@ -564,14 +578,31 @@ components:
           description: |
             Who uses the key, for example a user ID. The API only stores it, to filter the
             usage. Leave it out for a key that several people share.
+        requests_per_minute:
+          type: [integer, 'null']
+          minimum: 1
+          maximum: 1000000
+          description: |
+            Limit of requests to look up, list and search taxpayers and to start syncs. A
+            key can use it all at once, and then recovers it little by little. A batch is
+            one request. Without it, the key has no limit.
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: When the key stops working. It must be in the future. Without it, the key does not expire.
     Key:
       type: object
-      required: [id, name, scope, owner, created_at, last_used_at, revoked_at]
+      required: [id, name, scope, owner, requests_per_minute, expires_at, created_at, last_used_at, revoked_at]
       properties:
         id: { type: string, pattern: '^[0-9a-f]{32}$' }
         name: { type: string, minLength: 1 }
         scope: { type: string, enum: [read, write] }
         owner: { type: [string, 'null'], description: Null if the key belongs to nobody in particular }
+        requests_per_minute: { type: [integer, 'null'], minimum: 1, description: Null without a limit }
+        expires_at:
+          type: [string, 'null']
+          format: date-time
+          description: Null if the key does not expire
         created_at:
           type: [string, 'null']
           format: date-time
