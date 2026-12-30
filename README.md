@@ -16,7 +16,7 @@ SQLite and answers lookups from your own server.
   time, with an optional expiry date and limit of requests per minute.
 - **Usage per key.** Requests, errors, RUCs looked up and latency of each key, for up to 12 months.
 - **Web platform.** Your team signs in to look up one or many taxpayers, manage its API keys and
-  follow the syncs, in English or Spanish. It is optional and [under development](#web-platform).
+  follow the syncs, in English or Spanish. It is [optional](#web-platform).
 - **Ready to integrate.** SDKs for TypeScript, Python and Go, and an optional MCP server for
   AI assistants.
 
@@ -42,17 +42,18 @@ This is an independent project. It is not affiliated with or endorsed by SUNAT.
 
 - [Docker](https://docs.docker.com/get-docker/) with Docker Compose, on `amd64` or `arm64`.
 - Outbound HTTPS access to `www2.sunat.gob.pe` and `ghcr.io`.
-- Only for the [web platform](#web-platform): [Bun](https://bun.sh) 1.4.2, and an account of
-  [Resend](https://resend.com) or Google for the sign-in.
+- Only for the [web platform](#web-platform): an account of [Resend](https://resend.com) or Google
+  for the sign-in, and a domain with HTTPS if your team enters from other machines.
 - The following resources:
 
 | Resource | Measured | Recommended |
 | --- | --- | --- |
-| Memory | Up to 120 MiB for the API during a sync, and 17 MiB for the MCP server | 1 GB |
+| Memory | Up to 120 MiB for the API during a sync, 17 MiB for the MCP server and 135 MiB for the web platform | 1 GB |
 | Disk | 2.1 GB for the registry, and about 4.7 GB while a sync replaces it | 10 GB free |
 
-The memory figures are the peaks of two full syncs of version 0.1.0 in Docker on December 29,
-2026. The size of the registry comes from the [benchmark](#performance), and a sync needs room
+The memory figures of the API and the MCP server are the peaks of two full syncs of version 0.1.0
+in Docker on December 29, 2026. The one of the web platform is its peak while one person used it, on
+December 30, 2026. The size of the registry comes from the [benchmark](#performance), and a sync needs room
 for the old registry, the new one and the downloaded file. The disk figures do not include the
 Docker images or the temporary files that SQLite uses to build the indexes. The recommendations leave room for them and for growth.
 
@@ -124,7 +125,7 @@ required. The web platform has [its own variables](#variables-of-the-platform).
 | `IMAGE_VERSION` | `latest` | Version of the images, such as `0.1.0` |
 | `BIND_ADDRESS` | `127.0.0.1` | Host interface on which the ports are published |
 | `API_PORT` | `8080` | Host port of the API |
-| `COMPOSE_PROFILES` | | Set it to `mcp` to deploy the [MCP server](#mcp-server) too |
+| `COMPOSE_PROFILES` | | Optional services, separated by commas: `mcp` for the [MCP server](#mcp-server) and `web` for the [web platform](#web-platform) |
 | `MCP_PORT` | `3000` | Host port of the MCP server |
 | `MCP_ALLOWED_HOSTS` | `localhost,127.0.0.1` | Host names that the MCP server accepts, separated by commas |
 
@@ -433,54 +434,68 @@ An optional website where a team uses the service without writing code:
 
 The interface is in English and Spanish, and shows every date in Lima time.
 
-**It is under development.** There is no Docker image yet
-([#62](https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup/issues/62)), so for now it
-runs from the source code. It also needs the API of the same source code, because version 0.1.0
-does not have all the endpoints that it uses.
+The platform needs version 0.2.0 or later of the images. If you installed an older one, download
+`docker-compose.yml` again and update: the API keys are kept.
 
-### Run the platform
+### Deploy the platform
 
-You need [Git](https://git-scm.com), [Bun](https://bun.sh) 1.4.2, Docker, and one way to
-sign in: Resend, Google or both. Node.js is not necessary, but if it is installed the platform runs on
-it, and it must be version 22.13 or later.
+It runs next to the API, in its own container. Start from a working [installation](#installation).
 
-1. Clone the repository and install the dependencies of the platform:
+1. Choose how your team signs in. You can enable both:
 
-   ```sh
-   git clone https://github.com/SebastianUrdaneguiBisalaya/peru-ruc-lookup.git
-   cd peru-ruc-lookup
-   bun install --frozen-lockfile
-   ```
+   - **A code sent by email.** In [Resend](https://resend.com), verify your domain and create an API
+     key that can only send emails. Set `WEB_RESEND_API_KEY` and `WEB_EMAIL_FROM`.
+   - **Google.** In the [Google Cloud console](https://console.cloud.google.com/apis/credentials),
+     create an OAuth client of type "Web application" with the redirect URI
+     `<WEB_URL>/api/auth/callback/google`. Set `WEB_GOOGLE_CLIENT_ID` and
+     `WEB_GOOGLE_CLIENT_SECRET`.
 
-2. Create `.env` from `.env.example`, set `API_ADMIN_KEY` as in the [installation](#installation),
-   and build and start the API:
-
-   ```sh
-   cp .env.example .env
-   make up
-   ```
-
-3. Write the configuration of the platform in `apps/web/.env`. This example signs in with a code
-   sent by email:
+2. Add the configuration to `.env`. This example uses Resend:
 
    ```ini
-   WEB_URL=http://localhost:3001
+   COMPOSE_PROFILES=web
+   WEB_URL=https://ruc.example.com
    WEB_AUTH_SECRET=<the result of: openssl rand -hex 32>
    WEB_ADMIN_EMAILS=you@example.com
    WEB_RESEND_API_KEY=<your key of Resend>
    WEB_EMAIL_FROM=RUC Lookup <ruc@example.com>
-   API_ADMIN_KEY=<the same one of the API>
    ```
 
-4. Build and start it:
+   To try it on your own machine, use `WEB_URL=http://localhost:3001` and skip step 4.
+
+3. Start it. If something is missing, it stops, and `docker compose logs web` names the variable:
 
    ```sh
-   bun run --cwd apps/web build
-   bun run --cwd apps/web start
+   docker compose pull
+   docker compose up -d --wait
    ```
 
-5. Open <http://localhost:3001> and sign in with an address of `WEB_ADMIN_EMAILS`. Invite the rest
-   of the team from the "Team" page: nobody can create an account without an invitation.
+4. Publish it with HTTPS through a reverse proxy, which must replace the `X-Forwarded-For` header
+   with the address of the client. [Caddy](https://caddyserver.com) does it and gets the
+   certificate by itself:
+
+   ```text
+   ruc.example.com {
+     reverse_proxy 127.0.0.1:3001
+   }
+   ```
+
+   With nginx, inside a `server` block that already has a certificate:
+
+   ```nginx
+   location / {
+     proxy_pass http://127.0.0.1:3001;
+     proxy_http_version 1.1;
+     proxy_set_header Host $host;
+     proxy_set_header X-Forwarded-For $remote_addr;
+     proxy_set_header X-Forwarded-Proto $scheme;
+   }
+   ```
+
+5. Open the address and sign in with one of `WEB_ADMIN_EMAILS`: that is the first administrator.
+   Invite the rest of the team from the "Team" page. Nobody can enter without an invitation.
+
+To run it from the source code instead, see the [guide of the platform](apps/web/README.md).
 
 ### Variables of the platform
 
@@ -490,16 +505,14 @@ it, and it must be version 22.13 or later.
 | `WEB_AUTH_SECRET` | | Required. Signs the sessions: at least 32 characters |
 | `WEB_ADMIN_EMAILS` | | Required. Addresses that enter as administrators without an invitation, separated by commas |
 | `API_ADMIN_KEY` | | Required. The owner key of the API. It never reaches the browser. |
-| `API_URL` | `http://127.0.0.1:8080` | Address of the API |
-| `WEB_DATABASE_URL` | `file:web.db` | SQLite file with the accounts and sessions |
+| `WEB_PORT` | `3001` | Host port of the platform |
 | `WEB_RESEND_API_KEY` | | Key of Resend, to sign in with a code sent by email |
 | `WEB_EMAIL_FROM` | | Sender of the emails, of a domain verified in Resend. Required with `WEB_RESEND_API_KEY`. |
 | `WEB_RESEND_TEMPLATE_ID` | | Optional template of Resend, instead of the one of the platform |
 | `WEB_GOOGLE_CLIENT_ID`, `WEB_GOOGLE_CLIENT_SECRET` | | OAuth client, to sign in with Google. Its redirect URI is `<WEB_URL>/api/auth/callback/google`. |
 
 Set the variables of Resend, those of Google or both: the platform does not start without a way to
-sign in. The [guide of the platform](apps/web/README.md) explains the sign-in, and what the reverse
-proxy has to do when you publish it.
+sign in. The [guide of the platform](apps/web/README.md#sign-in) explains the sign-in in detail.
 
 ## SDKs
 
@@ -623,7 +636,7 @@ declare and the date of last use. A client can declare any name, so it proves no
 used the key: to tell people apart, give each one a different key. The server cannot tell which
 clients are connected now. Each key remembers its last 20 clients, for up to 12 months.
 
-To remove the server, run `docker compose down`, clear `COMPOSE_PROFILES` and run
+To remove the server, run `docker compose down`, remove `mcp` from `COMPOSE_PROFILES` and run
 `docker compose up -d`. The data and the API keys are kept.
 
 ## Operation
@@ -646,8 +659,25 @@ cannot be recovered. They are stored apart from the registry, as SHA-256 digests
 docker compose cp api:/data/padron.db.keys.db ./keys-backup.db
 ```
 
-The schedule and the history of the syncs are in `/data/padron.db.sync.db`. The accounts of the web
-platform are in the file of `WEB_DATABASE_URL`: stop the platform before you copy it.
+The schedule and the history of the syncs are in `/data/padron.db.sync.db`.
+
+**Back up the accounts of the web platform.** They have their own volume. Stop the platform and copy
+the whole directory, because the latest changes can be in the files next to the database:
+
+```sh
+docker compose stop web
+docker compose cp web:/data ./accounts-backup
+docker compose start web
+```
+
+To restore them, replace the files and give them to the user of the container:
+
+```sh
+docker compose stop web
+docker run --rm --volumes-from "$(docker compose ps -aq web)" -v "$PWD/accounts-backup:/backup:ro" \
+  alpine sh -c 'rm -f /data/* && cp /backup/* /data/ && chown 65532:65532 /data/*'
+docker compose start web
+```
 
 **Rotate the owner key.** Change `API_ADMIN_KEY` in `.env` and run
 `docker compose up -d`. The issued keys remain valid.

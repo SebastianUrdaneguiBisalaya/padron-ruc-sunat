@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev-api dev-mcp dev-web dev-www ui-add format lint typecheck test check build clean up up-mcp down logs ps
+.PHONY: help install dev-api dev-mcp dev-web dev-www ui-add format lint typecheck test check build clean up up-mcp up-web down logs ps
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-10s %s\n", $$1, $$2}'
@@ -72,11 +72,14 @@ up: ## Production: build and start the services enabled in .env
 up-mcp: ## Production: same as "up", always including the MCP server
 	docker compose --profile mcp up --build --wait
 
+up-web: ## Production: same as "up", always including the web platform
+	docker compose --profile web up --build --wait
+
 down: ## Production: stop the services and keep the data
-	docker compose --profile mcp down
+	docker compose --profile "*" down
 
 logs: ## Production: follow the logs
-	docker compose --profile mcp logs -f
+	docker compose --profile "*" logs -f
 
 ps: ## Production: show the state of the services
-	docker compose --profile mcp ps
+	docker compose --profile "*" ps

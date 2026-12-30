@@ -87,7 +87,8 @@ they use a simulated API and send no emails.
 | `make check` | Run `lint`, `typecheck`, `test` and `build` |
 | `make bench` | [Benchmark](#benchmarks) a full sync |
 | `make clean` | Remove build output and tool caches |
-| `make up`, `make up-mcp` | Build and start the Docker services, without or with the MCP server |
+| `make up` | Build and start the Docker services enabled in `.env` |
+| `make up-mcp`, `make up-web` | The same, always including the MCP server or the web platform |
 | `make ps`, `make logs` | Show the state or the logs of the Docker services |
 | `make down` | Stop the Docker services and keep the data |
 

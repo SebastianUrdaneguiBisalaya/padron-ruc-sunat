@@ -42,7 +42,7 @@ export const content: Localized<DockerContent> = {
   es: {
     title: "Descarga, inicia, consulta",
     requirements:
-      "La API funciona en amd64 y arm64. Reserva 1\u00a0GB de memoria y 10\u00a0GB de disco libre. La primera sincronización empieza sola y tarda unos minutos. Para añadir el servidor MCP, configura COMPOSE_PROFILES=mcp en .env. La plataforma web se ejecuta por separado desde el código fuente.",
+      "La API funciona en amd64 y arm64. Reserva 1\u00a0GB de memoria y 10\u00a0GB de disco libre. La primera sincronización empieza sola y tarda unos minutos. Para añadir el servidor MCP y la plataforma web, configura COMPOSE_PROFILES=mcp,web en .env. La plataforma también necesita Resend o Google para iniciar sesión.",
     copy: {
       idle: "Copiar los comandos",
       copied: "Copiado",
@@ -59,7 +59,7 @@ export const content: Localized<DockerContent> = {
   en: {
     title: "Pull, start, ask",
     requirements:
-      "The API runs on amd64 and arm64. Plan for 1\u00a0GB of memory and 10\u00a0GB of free disk. The first sync runs on its own and takes a few minutes. Set COMPOSE_PROFILES=mcp in .env to include the MCP server. Run the web platform separately from source.",
+      "The API runs on amd64 and arm64. Plan for 1\u00a0GB of memory and 10\u00a0GB of free disk. The first sync runs on its own and takes a few minutes. Set COMPOSE_PROFILES=mcp,web in .env to include the MCP server and the web platform, which also needs Resend or Google to sign in.",
     copy: { idle: "Copy the commands", copied: "Copied", failed: "Could not copy" },
     commandsLabel: "Commands to deploy and make the first lookup",
     commands: commands([

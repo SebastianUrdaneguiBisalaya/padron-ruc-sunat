@@ -7,8 +7,11 @@
 !bunfig.toml
 !tsconfig.base.json
 !apps
+!packages
 !sdks/typescript
 **/node_modules
 **/dist
+**/.next
 **/.env*
 **/*.db
+**/*.db-*
