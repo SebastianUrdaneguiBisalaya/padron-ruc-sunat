@@ -30,6 +30,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
 | `apps/web` | Web platform for the team of a deployment (Next.js, Tailwind CSS). Under development. |
 | `apps/www` | Landing page (Next.js, Tailwind CSS), in English and Spanish |
+| `packages/i18n` | Languages, types and formats that both websites share, and the texts of `apps/web` |
 | `packages/ui` | shadcn/ui components, styles and themes that `apps/web` uses |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
 | `openapi.yaml` | API contract |
@@ -162,12 +163,15 @@ Go:
 
 - `src/features` has one folder per feature, with everything that only it uses. Pages in `src/app` only join them. What several features share goes to `src/providers`, `src/lib` or `src/utils`; a feature never imports from another one.
 - The components, colours and fonts come from `packages/ui`, a shadcn/ui package with the preset `buFz2Se`. Use its colour names, such as `bg-background` and `text-muted-foreground`, and never fixed colours, so that the light and dark themes work.
+- The URL holds the state of a view: the language, the page of a table, its filters, order and search. Read and change it with `nuqs`, never with `useState`, so that a link or a reload shows the same view. Use `shallow: false` when the server has to answer the change. Never put secrets or personal data in the URL.
+- The language is `?lang=en` or `?lang=es`. `src/proxy.ts` adds it when it is missing and shows the page of `src/app/[lang]`. Server components get it from `params`, and client components from `useLang`.
+- Every text exists in English and Spanish, in `packages/i18n/src/web`, one file per feature, written with `defineTexts`. Numbers and dates use its helpers.
 - It runs on port 3001 in development, next to the landing page and the MCP server.
 
 ## Landing page
 
 - `src/features` has one folder per section of the page, with its component and its texts in `content.ts`. `src/app/[lang]/page.tsx` only joins them, and `src/shared` holds what several sections use.
-- Every text exists in English (default) and Spanish. The language comes from the query string, `/?lang=en` or `/?lang=es`; `next.config.ts` rewrites it to a static page per language.
+- Every text exists in English (default) and Spanish, with the types of `packages/i18n`. The language comes from the query string, `/?lang=en` or `/?lang=es`; `next.config.ts` rewrites it to a static page per language.
 - Links to other sites use `ExternalLink`, which opens a new tab.
 - Black, white and greys only. The exceptions are the logos and the syntax colours of the code.
 - Sections are server components. Only what moves or reacts is a client component, and motion respects `prefers-reduced-motion`.

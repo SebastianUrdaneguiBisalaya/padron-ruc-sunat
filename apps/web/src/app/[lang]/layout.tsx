@@ -1,0 +1,54 @@
+import { isLang } from "@peru-ruc-lookup/i18n";
+import { homeTexts } from "@peru-ruc-lookup/i18n/web/home";
+import type { Metadata } from "next";
+import { Geist_Mono, Instrument_Sans } from "next/font/google";
+import { notFound } from "next/navigation";
+import { NuqsAdapter } from "nuqs/adapters/next/app";
+
+import { LangProvider } from "@/providers/lang-provider";
+import { ThemeProvider } from "@/providers/theme-provider";
+
+import "@peru-ruc-lookup/ui/styles/globals.css";
+
+const sans = Instrument_Sans({
+  variable: "--font-sans",
+  subsets: ["latin"],
+});
+
+const mono = Geist_Mono({
+  variable: "--font-mono",
+  subsets: ["latin"],
+});
+
+export async function generateMetadata({ params }: LayoutProps<"/[lang]">): Promise<Metadata> {
+  const { lang } = await params;
+  if (!isLang(lang)) notFound();
+  const { title, description } = homeTexts[lang];
+  return {
+    title,
+    description,
+    // Each deployment is private to its team.
+    robots: { index: false, follow: false },
+  };
+}
+
+export default async function RootLayout({ children, params }: LayoutProps<"/[lang]">) {
+  const { lang } = await params;
+  if (!isLang(lang)) notFound();
+  return (
+    // The theme changes the class of this element before React starts.
+    <html
+      lang={lang}
+      className={`${sans.variable} ${mono.variable} antialiased`}
+      suppressHydrationWarning
+    >
+      <body>
+        <NuqsAdapter>
+          <LangProvider lang={lang}>
+            <ThemeProvider>{children}</ThemeProvider>
+          </LangProvider>
+        </NuqsAdapter>
+      </body>
+    </html>
+  );
+}
