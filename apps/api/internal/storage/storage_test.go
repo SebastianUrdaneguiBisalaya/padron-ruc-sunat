@@ -78,6 +78,40 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestLookupMany(t *testing.T) {
+	ctx := t.Context()
+	s := openStore(t, filepath.Join(t.TempDir(), "live.db"))
+	if _, err := s.LookupMany(ctx, nil); !errors.Is(err, ErrNoData) {
+		t.Fatal(err)
+	}
+	if err := s.Load(ctx, twoBatches); err != nil {
+		t.Fatal(err)
+	}
+	var rucs []string
+	for i := range 100 {
+		rucs = append(rucs, fmt.Sprintf("%011d", i*200))
+	}
+	// The registry ends at batchSize, and a repeated RUC is a single entry.
+	rucs[99] = rucs[0]
+	found, err := s.LookupMany(ctx, rucs)
+	if err != nil || len(found) != batchSize/200+1 {
+		t.Fatalf("found %d, %v", len(found), err)
+	}
+	for ruc, row := range found {
+		if row.RUC != ruc || row.Name != "Example" {
+			t.Errorf("%s = %+v", ruc, row)
+		}
+	}
+	if found, err := s.LookupMany(ctx, nil); err != nil || len(found) != 0 {
+		t.Errorf("no RUCs: %v, %v", found, err)
+	}
+	var id, parent, unused int
+	var plan string
+	if err := s.live.QueryRowContext(ctx, "EXPLAIN QUERY PLAN SELECT "+columns+" FROM taxpayers WHERE ruc IN (?,?)", "1", "2").Scan(&id, &parent, &unused, &plan); err != nil || !strings.Contains(plan, "SEARCH") {
+		t.Errorf("plan = %s, %v", plan, err)
+	}
+}
+
 func TestFailedLoad(t *testing.T) {
 	old, next := taxpayer("Old"), taxpayer("Next")
 	for _, name := range []string{"empty", "duplicate", "read error", "cancel"} {

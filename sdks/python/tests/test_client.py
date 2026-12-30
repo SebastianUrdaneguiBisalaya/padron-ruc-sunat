@@ -1,7 +1,7 @@
 import asyncio
 import json
 import time
-from collections.abc import AsyncIterator, Callable, Iterator
+from collections.abc import AsyncIterator, Callable, Iterator, Mapping
 from datetime import datetime, timezone
 
 import httpx
@@ -12,6 +12,7 @@ from peru_ruc_lookup import (
     Client,
     ForbiddenError,
     InvalidRUCError,
+    LookupResult,
     NetworkError,
     NotFoundError,
     Sync,
@@ -210,6 +211,49 @@ def test_retry_limit(
         assert isinstance(exc.value.__cause__, failure)
     else:
         assert isinstance(exc.value, APIError) and exc.value.code == "no_data"
+
+
+def test_lookup_many(asynchronous: bool, delays: list[float]) -> None:
+    row: dict[str, object] = dict.fromkeys(Taxpayer.model_fields)
+    row.update(ruc="00123456789", name="Demo", status="ACTIVO", extra=True)
+    rucs = ["00123456789", "99999999999", "x"]
+    found = {"ruc": rucs[0], "status": "found", "taxpayer": row, "extra": 1}
+    missing = {"ruc": rucs[1], "status": "not_found", "taxpayer": None}
+    invalid = {"ruc": rucs[2], "status": "invalid", "taxpayer": None}
+
+    def lookup(*results: Mapping[str, object]) -> list[LookupResult]:
+        responses = iter([httpx.Response(503), httpx.Response(200, json={"results": results})])
+
+        def handle(req: httpx.Request) -> httpx.Response:
+            assert (req.method, req.url.path) == ("POST", "/v1/ruc/batch")
+            assert json.loads(req.content) == {"rucs": rucs}
+            return next(responses)
+
+        transport = httpx.MockTransport(handle)
+        if not asynchronous:
+            with httpx.Client(transport=transport) as http:
+                return Client("reader", http_client=http).lookup_many(rucs)
+
+        async def run() -> list[LookupResult]:
+            async with httpx.AsyncClient(transport=transport) as http:
+                return await AsyncClient("reader", http_client=http).lookup_many(rucs)
+
+        return asyncio.run(run())
+
+    results = lookup(found, missing, invalid)
+    assert [result.status for result in results] == ["found", "not_found", "invalid"]
+    assert results[0].taxpayer and results[0].taxpayer.name == "Demo"
+    assert results[1].taxpayer is results[2].taxpayer is None
+    assert len(delays) == 1
+    for wrong in (
+        [missing, invalid],
+        [missing, found, invalid],
+        [{**found, "taxpayer": None}, missing, invalid],
+        [{**found, "taxpayer": {**row, "ruc": "11111111111"}}, missing, invalid],
+    ):
+        with pytest.raises(APIError) as exc:
+            lookup(*wrong)
+        assert exc.value.status == 200
 
 
 def test_list_taxpayers() -> None:

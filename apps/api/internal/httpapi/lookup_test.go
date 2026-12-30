@@ -101,7 +101,7 @@ func TestAPIErrors(t *testing.T) {
 	for _, token := range []string{"", "bad", ownerKey} {
 		check("GET", "/unknown", token, "", 404, "route_not_found")
 	}
-	for path, allow := range map[string]string{lookupPath: "GET, HEAD", "/v1/ruc": "GET, HEAD", "/healthz": "GET, HEAD", "/v1/keys": "GET, HEAD, POST", "/v1/keys/id": "DELETE"} {
+	for path, allow := range map[string]string{lookupPath: "GET, HEAD", "/v1/ruc": "GET, HEAD", "/v1/ruc/batch": "POST", "/healthz": "GET, HEAD", "/v1/keys": "GET, HEAD, POST", "/v1/keys/id": "DELETE"} {
 		if check("PUT", path, "", "", 405, "method_not_allowed").Header().Get("Allow") != allow {
 			t.Errorf("wrong Allow for %s", path)
 		}
@@ -113,6 +113,15 @@ func TestAPIErrors(t *testing.T) {
 	for _, ruc := range []string{"1234567890", "123456789012", "1234567890x", "+1234567890", "１２３４５６７８９０１"} {
 		check("GET", "/v1/ruc/"+ruc, "bad", "", 401, "unauthorized")
 		check("GET", "/v1/ruc/"+ruc, read, "", 400, "invalid_ruc")
+	}
+	if check("GET", "/v1/ruc/batch", read, "", 405, "method_not_allowed").Header().Get("Allow") != "POST" {
+		t.Error("wrong Allow for a GET batch")
+	}
+	check("POST", "/v1/ruc/batch", "", `{"rucs":["00123456789"]}`, 401, "unauthorized")
+	check("POST", "/v1/ruc/batch", read, `{"rucs":["00123456789"]}`, 503, "no_data")
+	check("POST", "/v1/ruc/batch", read, `{"rucs":["bad"]}`, 503, "no_data")
+	for _, body := range []string{"", "[]", "{}", `{"rucs":null}`, `{"rucs":[]}`, `{"rucs":"00123456789"}`, `{"rucs":[123]}`, `{"rucs":[null]}`, `{"rucs":["1"],"extra":1}`, `{"rucs":["1"]} {}`, `{"rucs":["1"` + strings.Repeat(`,"1"`, 100) + `]}`, `{"rucs":["` + strings.Repeat("1", 16<<10) + `"]}`} {
+		check("POST", "/v1/ruc/batch", read, body, 400, "invalid_body")
 	}
 	check("GET", "/v1/ruc", "", "", 401, "unauthorized")
 	check("GET", "/v1/ruc", read, "", 503, "no_data")
@@ -134,6 +143,27 @@ func TestAPIErrors(t *testing.T) {
 	}
 	if w := check("GET", lookupPath, read, "", 500, "internal_error"); !strings.Contains(w.Body.String(), `"Internal server error."`) {
 		t.Error("unexpected internal error details")
+	}
+}
+
+func TestLookupMany(t *testing.T) {
+	router, registry, _ := setupRouter(t)
+	loadRow(t, registry, padron.Taxpayer{RUC: "00123456789", Name: "Example", Status: "ACTIVO"})
+	w := request(router, "POST", "/v1/ruc/batch", ownerKey, `{"rucs":["99999999999","00123456789","","<b>","00123456789"]}`)
+	var got struct{ Results []map[string]any }
+	if w.Code != 200 || w.Header().Get("Cache-Control") != "no-store" || json.Unmarshal(w.Body.Bytes(), &got) != nil || len(got.Results) != 5 {
+		t.Fatalf("%d %s", w.Code, w.Body)
+	}
+	for i, want := range [][2]string{{"99999999999", "not_found"}, {"00123456789", "found"}, {"", "invalid"}, {"<b>", "invalid"}, {"00123456789", "found"}} {
+		result := got.Results[i]
+		taxpayer, found := result["taxpayer"].(map[string]any)
+		if len(result) != 3 || result["ruc"] != want[0] || result["status"] != want[1] || found != (want[1] == "found") || (found && (len(taxpayer) != 15 || taxpayer["ruc"] != want[0])) {
+			t.Errorf("result %d = %v, want %v", i, result, want)
+		}
+	}
+	all := `{"rucs":["1"` + strings.Repeat(`,"1"`, 99) + `]}`
+	if w := request(router, "POST", "/v1/ruc/batch", ownerKey, all); w.Code != 200 {
+		t.Errorf("100 RUCs: %d %s", w.Code, w.Body)
 	}
 }
 

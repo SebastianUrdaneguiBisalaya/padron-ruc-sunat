@@ -60,6 +60,7 @@ Without `with`, call `close()` on `Client`, or `aclose()` on `AsyncClient`, when
 | Method | Scope | Result |
 | --- | --- | --- |
 | `lookup(ruc)` | `read` | The taxpayer |
+| `lookup_many(rucs)` | `read` | One result for each of up to 100 RUCs, in the same order |
 | `list_taxpayers(limit, offset, after)` | `read` | A page of the registry, with its `items`, `count` and `total`. Pass the arguments by name. |
 | `latest_sync()` | `read` | The state of the running or most recent sync |
 | `watch_sync()` | `read` | A generator with the state of the running sync, until it ends |
@@ -80,6 +81,18 @@ value. The other fields are `None` when the registry has none: `condition`, `ubi
 
 Results are [Pydantic](https://docs.pydantic.dev) models: `taxpayer.model_dump()` returns a
 dictionary. Pass the RUC as a string to keep its leading zeros.
+
+### Look up several taxpayers
+
+`lookup_many` receives from 1 to 100 RUCs. An invalid or missing RUC does not affect the others:
+
+```python
+for result in client.lookup_many(["20131312955", "99999999999", "123"]):
+    if result.taxpayer:
+        print(result.ruc, result.taxpayer.name)
+    else:
+        print(result.ruc, result.status)  # "not_found" or "invalid"
+```
 
 ### List the registry
 

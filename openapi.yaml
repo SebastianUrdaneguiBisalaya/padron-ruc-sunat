@@ -58,6 +58,46 @@ paths:
         '401': { $ref: '#/components/responses/Unauthorized' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoData' }
+  /v1/ruc/batch:
+    post:
+      operationId: lookupMany
+      summary: Look up several taxpayers, with read, write or admin scope
+      description: |
+        Each RUC has its own result, so an invalid or missing one does not affect the
+        others. It changes nothing, so it is safe to repeat.
+      security:
+        - bearer: [read]
+      requestBody:
+        required: true
+        description: Up to 16 KiB
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [rucs]
+              additionalProperties: false
+              properties:
+                rucs:
+                  type: array
+                  minItems: 1
+                  maxItems: 100
+                  items: { type: string }
+      responses:
+        '200':
+          description: One result per RUC, in the order received, all from the same version of the registry
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [results]
+                properties:
+                  results:
+                    type: array
+                    items: { $ref: '#/components/schemas/LookupResult' }
+        '400': { $ref: '#/components/responses/InvalidBatch' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '503': { $ref: '#/components/responses/NoData' }
   /v1/ruc/{ruc}:
     get:
       operationId: lookup
@@ -224,6 +264,11 @@ components:
       content:
         application/json:
           schema: { $ref: '#/components/schemas/Error' }
+    InvalidBatch:
+      description: Invalid JSON structure or size, or not between 1 and 100 RUCs (invalid_body)
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
     InvalidPage:
       description: Invalid limit or offset, or offset combined with after (invalid_query), or malformed after (invalid_ruc)
       content:
@@ -321,6 +366,20 @@ components:
         apartment: { type: [string, 'null'] }
         block: { type: [string, 'null'] }
         kilometer: { type: [string, 'null'] }
+    LookupResult:
+      type: object
+      required: [ruc, status, taxpayer]
+      properties:
+        ruc: { type: string, description: As it was received }
+        status:
+          type: string
+          enum: [found, not_found, invalid]
+          description: Invalid means that it is not eleven ASCII digits.
+        taxpayer:
+          description: Null unless the status is found
+          oneOf:
+            - $ref: '#/components/schemas/Taxpayer'
+            - type: 'null'
     TaxpayerPage:
       type: object
       required: [items, count, total]

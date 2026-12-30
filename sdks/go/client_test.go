@@ -101,8 +101,59 @@ func TestLookup(t *testing.T) {
 	}
 }
 
+func TestLookupMany(t *testing.T) {
+	const (
+		found   = `{"ruc":"00123456789","status":"found","taxpayer":` + testRow + `,"extra":1}`
+		missing = `{"ruc":"99999999999","status":"not_found","taxpayer":null}`
+		invalid = `{"ruc":"x","status":"invalid","taxpayer":null}`
+	)
+	for _, tt := range []struct {
+		name, results string
+		ok            bool
+	}{
+		{"mixed", found + "," + missing + "," + invalid, true},
+		{"too few", found + "," + missing, false},
+		{"wrong order", missing + "," + found + "," + invalid, false},
+		{"found without taxpayer", strings.Replace(found, testRow, "null", 1) + "," + missing + "," + invalid, false},
+		{"missing with taxpayer", found + "," + strings.Replace(missing, "null", testRow, 1) + "," + invalid, false},
+		{"unknown status", strings.Replace(found, `"found"`, `"other"`, 1) + "," + missing + "," + invalid, false},
+	} {
+		t.Run(tt.name, func(t *testing.T) {
+			var calls atomic.Int32
+			server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				body, _ := io.ReadAll(r.Body)
+				if r.Method+r.URL.Path != "POST/v1/ruc/batch" || string(body) != `{"rucs":["00123456789","99999999999","x"]}` {
+					t.Errorf("incorrect request: %s %s %s", r.Method, r.URL, body)
+				}
+				if calls.Add(1) == 1 {
+					w.WriteHeader(503)
+					return
+				}
+				io.WriteString(w, `{"results":[`+tt.results+`]}`)
+			}))
+			defer server.Close()
+			got, err := NewClient("reader", WithBaseURL(server.URL)).LookupMany(t.Context(), []string{"00123456789", "99999999999", "x"})
+			if calls.Load() != 2 {
+				t.Errorf("attempts = %d", calls.Load())
+			}
+			if !tt.ok {
+				if !errors.Is(err, &APIError{Status: 200}) {
+					t.Errorf("error = %v", err)
+				}
+				return
+			}
+			if err != nil || len(got) != 3 || got[0].Status != LookupFound || got[0].Taxpayer == nil || got[0].Taxpayer.Name != "Demo" ||
+				got[1] != (LookupResult{RUC: "99999999999", Status: LookupNotFound}) || got[2] != (LookupResult{RUC: "x", Status: LookupInvalid}) {
+				t.Errorf("results = %+v, %v", got, err)
+			}
+		})
+	}
+}
+
+const testRow = `{"ruc":"00123456789","name":"Demo","status":"ACTIVO","condition":null,"ubigeo":null,"street_type":null,"street_name":null,"zone_code":null,"zone_type":null,"number":null,"interior":null,"lot":null,"apartment":null,"block":null,"kilometer":null,"extra":true}`
+
 func TestListTaxpayers(t *testing.T) {
-	const row = `{"ruc":"00123456789","name":"Demo","status":"ACTIVO","condition":null,"ubigeo":null,"street_type":null,"street_name":null,"zone_code":null,"zone_type":null,"number":null,"interior":null,"lot":null,"apartment":null,"block":null,"kilometer":null,"extra":true}`
+	const row = testRow
 	for _, tt := range []struct {
 		name, query, body string
 		opts              ListOptions
