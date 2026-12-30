@@ -148,6 +148,27 @@ class Sync(BaseModel):
     """None unless the sync is running."""
 
 
+class SyncActor(BaseModel):
+    source: Literal["startup", "schedule", "api_key", "member"]
+    identity: str | None = None
+    name: str | None = None
+
+
+class SyncEntry(Sync):
+    actor: SyncActor
+
+
+class SyncPage(BaseModel):
+    items: list[SyncEntry]
+    total: int = Field(ge=0)
+
+
+class SyncSchedule(BaseModel):
+    expression: str
+    timezone: str
+    next_run: datetime
+
+
 class Key(BaseModel):
     """An issued key without its secret."""
 
@@ -508,6 +529,34 @@ class Client:
         response = self._request("POST", 202, "/v1/syncs", retry=False)
         return _decode(response, TypeAdapter(Sync))
 
+    def start_sync_as(self, member: str) -> Sync:
+        """Start on behalf of a member with the owner key."""
+        response = self._request("POST", 202, "/v1/syncs", {"member": member}, retry=False)
+        return _decode(response, TypeAdapter(Sync))
+
+    def list_syncs(
+        self,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> SyncPage:
+        """Newest first, including both dates in Lima."""
+        path = _query_path("/v1/syncs", from_=from_, to=to, limit=limit, offset=offset)
+        response = self._request("GET", 200, path)
+        return _decode(response, TypeAdapter(SyncPage))
+
+    def get_sync_schedule(self) -> SyncSchedule:
+        response = self._request("GET", 200, "/v1/syncs/schedule")
+        return _decode(response, TypeAdapter(SyncSchedule))
+
+    def update_sync_schedule(self, expression: str, timezone: str) -> SyncSchedule:
+        response = self._request(
+            "PUT", 200, "/v1/syncs/schedule", {"expression": expression, "timezone": timezone}
+        )
+        return _decode(response, TypeAdapter(SyncSchedule))
+
     def latest_sync(self) -> Sync:
         """Return the latest sync. Raises NotFoundError if no sync has run."""
         response = self._request("GET", 200, "/v1/syncs/latest")
@@ -757,6 +806,34 @@ class AsyncClient:
         """Start a sync in the background. Fails with status 409 if one is running."""
         response = await self._request("POST", 202, "/v1/syncs", retry=False)
         return _decode(response, TypeAdapter(Sync))
+
+    async def start_sync_as(self, member: str) -> Sync:
+        """Start on behalf of a member with the owner key."""
+        response = await self._request("POST", 202, "/v1/syncs", {"member": member}, retry=False)
+        return _decode(response, TypeAdapter(Sync))
+
+    async def list_syncs(
+        self,
+        *,
+        from_: date | None = None,
+        to: date | None = None,
+        limit: int | None = None,
+        offset: int | None = None,
+    ) -> SyncPage:
+        """Newest first, including both dates in Lima."""
+        path = _query_path("/v1/syncs", from_=from_, to=to, limit=limit, offset=offset)
+        response = await self._request("GET", 200, path)
+        return _decode(response, TypeAdapter(SyncPage))
+
+    async def get_sync_schedule(self) -> SyncSchedule:
+        response = await self._request("GET", 200, "/v1/syncs/schedule")
+        return _decode(response, TypeAdapter(SyncSchedule))
+
+    async def update_sync_schedule(self, expression: str, timezone: str) -> SyncSchedule:
+        response = await self._request(
+            "PUT", 200, "/v1/syncs/schedule", {"expression": expression, "timezone": timezone}
+        )
+        return _decode(response, TypeAdapter(SyncSchedule))
 
     async def latest_sync(self) -> Sync:
         """Return the latest sync. Raises NotFoundError if no sync has run."""

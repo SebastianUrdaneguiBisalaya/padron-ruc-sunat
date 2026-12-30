@@ -20,9 +20,9 @@ import { Plus, Copy } from "lucide-react";
 import { useRef, useState } from "react";
 import { Controller, useForm, useWatch } from "react-hook-form";
 
+import { Choice } from "@/components/choice";
 import { useLang } from "@/providers/lang-provider";
 
-import { Choice } from "./choice";
 import { useCreate } from "./queries";
 import { createSchema } from "./schemas";
 import type { NewKey } from "./schemas";

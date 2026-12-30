@@ -135,6 +135,9 @@ Send the key in every request as `Authorization: Bearer <key>`.
 | `GET /v1/ruc/{ruc}` | `read` | Look up a taxpayer |
 | `POST /v1/ruc/batch` | `read` | Look up to 100 taxpayers in one request |
 | `GET /v1/ruc` | `read` | List the registry in pages, or search it by name |
+| `GET /v1/syncs` | `read` | List sync history, newest first |
+| `GET /v1/syncs/schedule` | `read` | Get the active expression, time zone and next run |
+| `PUT /v1/syncs/schedule` | `admin` | Save and apply a new schedule |
 | `POST /v1/syncs` | `write` | Start a sync in the background |
 | `GET /v1/syncs/latest` | `read` | Get the state of the running or most recent sync |
 | `GET /v1/syncs/latest/events` | `read` | Follow the running sync in real time |
@@ -320,7 +323,19 @@ Errors have a stable `code` for programs and a `message` for people, which may c
 
 ### Start and follow a sync
 
-The registry is synced on `SYNC_SCHEDULE`. To start a sync at any other time, use a key with
+The API uses `SYNC_SCHEDULE` and `SYNC_TIMEZONE` until an administrator saves a schedule.
+Send `{"expression":"0 6 * * *","timezone":"America/Lima"}` to `PUT /v1/syncs/schedule`.
+The response includes `next_run`. An invalid schedule returns 400 and leaves the previous one active.
+Changing the schedule keeps any running sync going. Back up `<database>.sync.db` with the other
+data files. It holds the saved schedule and all runs since this upgrade, including failed and
+unchanged runs. A restart marks interrupted runs as failed.
+
+`GET /v1/syncs?from=2026-12-01&to=2026-12-31&limit=20&offset=0` filters by start day in Lima,
+including both dates. The response has `items` and `total`. Each item records the trigger in
+`actor`, including the name and ID of an issued key even after revocation. Only the owner key
+can send an optional `{"member":"opaque-id"}` when starting a sync.
+
+To start a sync at any other time, use a key with
 `write` scope:
 
 ```sh

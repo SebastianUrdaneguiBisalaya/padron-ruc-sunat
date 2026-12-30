@@ -28,6 +28,7 @@ export function getApi(): Client {
 
 /** How the platform answers the problems that the API explains. */
 const failures: Record<string, { status: number; code: string }> = {
+  invalid_schedule: { status: 400, code: "invalid_schedule" },
   invalid_ruc: { status: 400, code: "invalid_ruc" },
   key_not_found: { status: 404, code: "not_found" },
   invalid_key: { status: 400, code: "invalid_request" },

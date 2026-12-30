@@ -132,14 +132,106 @@ paths:
         '429': { $ref: '#/components/responses/RateLimited' }
         '500': { $ref: '#/components/responses/InternalError' }
         '503': { $ref: '#/components/responses/NoData' }
+  /v1/syncs/schedule:
+    get:
+      operationId: getSyncSchedule
+      summary: Read the current schedule
+      security:
+        - bearer: [read]
+      responses:
+        '200':
+          description: Active schedule and next occurrence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncSchedule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+    put:
+      operationId: updateSyncSchedule
+      summary: Replace the schedule immediately and persist it across restarts
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ScheduleInput' }
+      responses:
+        '200':
+          description: Active schedule and next occurrence
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/SyncSchedule' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
+        '400':
+          description: Invalid body or schedule (invalid_body, invalid_schedule)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '403': { $ref: '#/components/responses/Forbidden' }
   /v1/syncs:
+    get:
+      operationId: listSyncs
+      summary: List runs by start time, newest first, including both dates in America/Lima
+      security:
+        - bearer: [read]
+      parameters:
+        - { name: from, in: query, schema: { type: string, format: date } }
+        - { name: to, in: query, schema: { type: string, format: date } }
+        - { name: limit, in: query, schema: { type: integer, minimum: 1, maximum: 100, default: 20 } }
+        - { name: offset, in: query, schema: { type: integer, minimum: 0, default: 0 } }
+      responses:
+        '200':
+          description: History since installation of this version. Progress is available on the latest endpoint.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  total: { type: integer, minimum: 0 }
+                  items:
+                    type: array
+                    items:
+                      allOf:
+                        - { $ref: '#/components/schemas/Sync' }
+                        - type: object
+                          required: [actor]
+                          properties:
+                            actor:
+                              type: object
+                              required: [source]
+                              properties:
+                                source: { type: string, enum: [startup, schedule, api_key, member] }
+                                identity: { type: string, description: Member or issued key ID }
+                                name: { type: string, description: Issued key name at start }
+        '400':
+          description: Invalid dates or pagination (invalid_query)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '500': { $ref: '#/components/responses/InternalError' }
     post:
       operationId: startSync
       summary: Start a sync in the background, with write or admin scope
       description: Follow it with GET /v1/syncs/latest/events. An unchanged file is not loaded again.
       security:
         - bearer: [write]
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                member: { type: string, minLength: 1, maxLength: 100, description: Opaque member ID supplied only by the owner key }
       responses:
+        '400':
+          description: Invalid member or request body (invalid_body)
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/Error' }
         '202':
           description: The sync has started
           headers:
@@ -550,6 +642,19 @@ components:
           items: { $ref: '#/components/schemas/Taxpayer' }
         count: { type: integer, minimum: 0, description: Number of items in this page }
         total: { type: integer, minimum: 0, description: Number of taxpayers in the registry, or of matches in all the pages of a search }
+    ScheduleInput:
+      type: object
+      required: [expression, timezone]
+      properties:
+        expression: { type: string, description: Five cron fields, example: '0 6 * * *' }
+        timezone: { type: string, description: IANA time zone, example: America/Lima }
+    SyncSchedule:
+      allOf:
+        - { $ref: '#/components/schemas/ScheduleInput' }
+        - type: object
+          required: [next_run]
+          properties:
+            next_run: { type: string, format: date-time }
     Sync:
       type: object
       required: [status, started_at, finished_at, rows_loaded, rows_rejected, error, progress]

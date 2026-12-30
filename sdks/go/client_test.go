@@ -378,3 +378,44 @@ func TestWatchSyncStops(t *testing.T) {
 	}
 	<-left
 }
+
+func TestSyncManagement(t *testing.T) {
+	const state = `{"status":"running","started_at":"2026-12-28T11:00:00Z","finished_at":null,"rows_loaded":0,"rows_rejected":0,"error":null,"progress":null,"actor":{"source":"member","identity":"123"}}`
+	server := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method + " " + r.URL.Path {
+		case "POST /v1/syncs":
+			body, _ := io.ReadAll(r.Body)
+			if string(body) != `{"member":"123"}` {
+				t.Error(string(body))
+			}
+			w.WriteHeader(202)
+			io.WriteString(w, state)
+		case "GET /v1/syncs":
+			if r.URL.Query().Get("from") != "2026-12-28" || r.URL.Query().Get("offset") != "2" {
+				t.Error(r.URL)
+			}
+			io.WriteString(w, `{"items":[`+state+`],"total":3}`)
+		case "PUT /v1/syncs/schedule", "GET /v1/syncs/schedule":
+			io.WriteString(w, `{"expression":"0 6 * * *","timezone":"UTC","next_run":"2026-12-29T06:00:00Z"}`)
+		default:
+			t.Error(r.URL)
+			w.WriteHeader(404)
+		}
+	}))
+	defer server.Close()
+	c := NewClient("owner", WithBaseURL(server.URL))
+	if _, err := c.StartSyncAs(t.Context(), "123"); err != nil {
+		t.Fatal(err)
+	}
+	page, err := c.ListSyncs(t.Context(), ListSyncsOptions{From: "2026-12-28", Offset: 2})
+	if err != nil || len(page.Items) != 1 || page.Items[0].Actor.Identity != "123" {
+		t.Fatal(page, err)
+	}
+	p, err := c.UpdateSyncSchedule(t.Context(), "0 6 * * *", "UTC")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if read, err := c.GetSyncSchedule(t.Context()); err != nil || read != p {
+		t.Fatal(read, err)
+	}
+}

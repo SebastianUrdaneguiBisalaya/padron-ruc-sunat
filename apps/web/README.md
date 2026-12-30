@@ -69,3 +69,13 @@ The URL holds the state of each view, such as the language (`?lang=es`), pages a
 A folder is created with its first file. A feature does not import from another one: what they
 share goes to `components`, `providers`, `lib` or `utils`. The components, colours and fonts come from
 [`packages/ui`](../../packages/ui).
+
+## Registry
+
+Every team member can follow the latest sync and browse history at `/syncs`. The page uses
+server-sent events and checks the latest state periodically. Writers and administrators can
+start syncs. Only administrators can change the schedule. The platform sends the member ID
+to the API and resolves it to an email locally while the member belongs to the team.
+
+Dates are displayed in Lima time. For example, `/syncs?lang=en&from=2026-12-01&to=2026-12-31&page=2`
+opens the second page of syncs started in December, including both days.

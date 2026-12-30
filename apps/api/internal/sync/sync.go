@@ -49,6 +49,7 @@ type Job struct {
 	zipPath    string
 	statePath  string
 
+	journal *Journal
 	running sync.Mutex
 
 	starting   sync.Mutex // orders Start and Wait
@@ -105,17 +106,31 @@ func (j *Job) Last() (State, bool) {
 // nothing, while another one is running. A padrón that has not changed since the
 // last successful sync is not an error. On failure the previous data stays.
 func (j *Job) Run(ctx context.Context) error {
+	return j.RunAs(ctx, Actor{Source: "schedule"})
+}
+
+// RunAs associates the accepted run with its trigger.
+func (j *Job) RunAs(ctx context.Context, actor Actor) error {
 	if !j.running.TryLock() {
 		return ErrRunning
 	}
 	defer j.running.Unlock()
-	return j.run(ctx, j.begin(ctx))
+	state, err := j.begin(ctx, actor)
+	if err != nil {
+		return err
+	}
+	return j.run(ctx, state)
 }
 
 // Start does the same as Run in the background and returns the state of the new
 // sync at once. The sync lasts until it ends or ctx is cancelled, so ctx must not
 // be that of a request. Its owner cancels ctx and calls Wait.
 func (j *Job) Start(ctx context.Context) (State, error) {
+	return j.StartAs(ctx, Actor{Source: "api_key"})
+}
+
+// StartAs attributes the background run to its caller.
+func (j *Job) StartAs(ctx context.Context, actor Actor) (State, error) {
 	if !j.running.TryLock() {
 		return State{}, ErrRunning
 	}
@@ -125,7 +140,11 @@ func (j *Job) Start(ctx context.Context) (State, error) {
 		j.running.Unlock()
 		return State{}, err
 	}
-	state := j.begin(ctx)
+	state, err := j.begin(ctx, actor)
+	if err != nil {
+		j.running.Unlock()
+		return State{}, err
+	}
 	j.background.Go(func() {
 		defer j.running.Unlock()
 		logResult(ctx, j.run(ctx, state))
@@ -156,15 +175,21 @@ func logResult(ctx context.Context, err error) {
 }
 
 // begin records a new sync. The caller holds running.
-func (j *Job) begin(ctx context.Context) State {
+func (j *Job) begin(ctx context.Context, actor Actor) (State, error) {
 	state := State{
+		Actor:     actor,
 		Status:    StatusRunning,
 		StartedAt: time.Now().UTC(),
 		Progress:  &Progress{Stage: StageDownloading},
 	}
+	if j.journal != nil {
+		if err := j.journal.record(ctx, state); err != nil {
+			return State{}, err
+		}
+	}
 	j.save(state, j.version())
 	slog.InfoContext(ctx, "sync started")
-	return state
+	return state, nil
 }
 
 func (j *Job) version() download.Version {
@@ -190,6 +215,12 @@ func (j *Job) run(ctx context.Context, state State) error {
 		state.finish(StatusSucceeded, nil)
 	}
 	j.save(state, version)
+	if j.journal != nil {
+		// Finish the durable record even when shutdown canceled the download.
+		if saveErr := j.journal.record(context.WithoutCancel(ctx), state); saveErr != nil {
+			return errors.Join(err, saveErr)
+		}
+	}
 
 	if err != nil {
 		return fmt.Errorf("sync padrón: %w", err)

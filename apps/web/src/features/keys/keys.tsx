@@ -5,10 +5,10 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from "@peru-ruc-lookup/ui/co
 import { parseAsInteger, parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { useCallback } from "react";
 
+import { Choice } from "@/components/choice";
 import { PageHeader } from "@/components/page-header";
 import { useLang } from "@/providers/lang-provider";
 
-import { Choice } from "./choice";
 import { CreateDialog } from "./create-dialog";
 import type { Access } from "./create-dialog";
 import { KeyList, ClientList } from "./lists";

@@ -10,11 +10,12 @@ import { DataTable, columnsOf } from "@/components/data-table";
 import { ListEmpty, ListFailed, ListLoading } from "@/components/list-state";
 import { Pager } from "@/components/pager";
 import { StatusBadge } from "@/components/status-badge";
+import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
 
 import type { Access } from "./create-dialog";
 import { useKeys, useClients, useRevoke } from "./queries";
-import { PAGE_SIZE, timeZone } from "./schemas";
+import { PAGE_SIZE } from "./schemas";
 import type { Summary, ClientRow } from "./schemas";
 
 interface ListProps {

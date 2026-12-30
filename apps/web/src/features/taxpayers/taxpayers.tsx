@@ -6,6 +6,7 @@ import { parseAsInteger, parseAsString, useQueryStates } from "nuqs";
 import { useCallback } from "react";
 
 import { PageHeader } from "@/components/page-header";
+import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
 
 import { useRegistry, useTaxpayers } from "./queries";
@@ -49,7 +50,7 @@ function Header() {
   if (total !== undefined) {
     const count = formatNumber(lang, total);
     const synced = sync?.status === "succeeded" || sync?.status === "unchanged";
-    const { timeZone } = new Intl.DateTimeFormat().resolvedOptions();
+
     description =
       synced && sync.finishedAt
         ? texts.synced(count, formatDate(lang, sync.finishedAt, { timeZone }))

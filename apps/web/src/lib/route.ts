@@ -36,6 +36,7 @@ export class RouteError extends Error {
 }
 
 function answer(body: unknown, status = 200) {
+  if (body instanceof Response) return body;
   const headers = { "Cache-Control": "no-store" };
   return body === undefined
     ? new Response(null, { status: 204, headers })

@@ -1,7 +1,9 @@
 import { z } from "zod";
 
+import { timeZone } from "@/lib/time-zone";
+
 export const PAGE_SIZE = 20;
-export const timeZone = "America/Lima";
+
 export const states = ["all", "active", "expired", "revoked"] as const;
 export const ranges = ["today", "1", "3", "6", "12", "custom"] as const;
 export const measures = ["requests", "errors", "rucs", "averageLatencyMs"] as const;

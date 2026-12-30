@@ -12,12 +12,13 @@ import { Input } from "@peru-ruc-lookup/ui/components/input";
 import { parseAsString, parseAsStringLiteral, useQueryStates } from "nuqs";
 import { BarChart, Bar, XAxis, YAxis, CartesianGrid } from "recharts";
 
+import { Choice } from "@/components/choice";
 import { ListLoading, ListFailed } from "@/components/list-state";
+import { timeZone } from "@/lib/time-zone";
 import { useLang } from "@/providers/lang-provider";
 
-import { Choice } from "./choice";
 import { useUsage } from "./queries";
-import { ranges, measures, customSchema, timeZone } from "./schemas";
+import { ranges, measures, customSchema } from "./schemas";
 
 const parsers = {
   range: parseAsStringLiteral(ranges).withDefault("1"),

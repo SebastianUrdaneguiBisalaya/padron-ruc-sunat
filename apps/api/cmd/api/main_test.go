@@ -105,6 +105,9 @@ func testInitialSync(t *testing.T, failListener bool) {
 	if err := healthcheck(listener.Addr().(*net.TCPAddr).Port); err != nil {
 		t.Fatal(err)
 	}
+	if !failListener {
+		checkSyncEndpoints(t, listener.Addr().String(), cfg.AdminKey)
+	}
 	if failListener {
 		if err := listener.Close(); err != nil {
 			t.Fatal(err)
@@ -173,5 +176,40 @@ func TestShutdownWithOpenStream(t *testing.T) {
 	}
 	if _, err := io.Copy(io.Discard, events); err != nil {
 		t.Errorf("the stream was cut: %v", err)
+	}
+}
+
+// The startup download stays blocked throughout these requests.
+func checkSyncEndpoints(t *testing.T, addr, key string) {
+	t.Helper()
+	client := http.Client{Timeout: 3 * time.Second}
+	for _, tc := range []struct {
+		method, path, body string
+		status             int
+		contains           string
+	}{
+		{"GET", "", "", 200, `"source":"startup"`},
+		{"POST", "", "", 409, "sync_running"},
+		{"GET", "/schedule", "", 200, `"expression":"0 6 * * *"`},
+		{"PUT", "/schedule", `{"expression":"5 7 * * *","timezone":"UTC"}`, 200, `"next_run"`},
+		{"PUT", "/schedule", `{"expression":"0 0 31 2 *","timezone":"UTC"}`, 400, "invalid_schedule"},
+		{"PUT", "/schedule", `{"expression":"0 0 * * *","timezone":"Unknown/Zone"}`, 400, "invalid_schedule"},
+		{"GET", "/schedule", "", 200, `"expression":"5 7 * * *"`},
+		{"GET", "", "", 200, `"total":1`},
+	} {
+		req, err := http.NewRequestWithContext(t.Context(), tc.method, "http://"+addr+"/v1/syncs"+tc.path, strings.NewReader(tc.body))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Authorization", "Bearer "+key)
+		res, err := client.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, err := io.ReadAll(res.Body)
+		res.Body.Close()
+		if err != nil || res.StatusCode != tc.status || !strings.Contains(string(body), tc.contains) {
+			t.Fatalf("%s %s: %d %s %v", tc.method, tc.path, res.StatusCode, body, err)
+		}
 	}
 }

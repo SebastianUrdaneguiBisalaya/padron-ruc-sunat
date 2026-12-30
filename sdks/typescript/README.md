@@ -104,6 +104,14 @@ const { items, total } = await client.listTaxpayers({ search: "garcia lopez", li
 The search ignores case, accents and punctuation. A word of three or more characters also
 matches the start of a longer one, and `SAC` is the same as `S.A.C.`.
 
+### Schedule and history
+
+- `listSyncs(options)` returns runs with their actors, newest first, and the total. The optional filters
+  (from, to, limit, offset) include both start dates in Lima. Use `YYYY-MM-DD` strings.
+- `getSyncSchedule()` returns the expression, time zone and next run.
+- `updateSyncSchedule(expression, timezone)` saves a five-field cron expression and IANA zone with the owner key.
+- `startSyncAs(member)` attributes a run to a member ID with the owner key. Starts are never retried.
+
 ### Follow a sync
 
 ```ts

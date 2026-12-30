@@ -533,3 +533,53 @@ test("list the MCP clients", async () => {
     await server.stop(true);
   }
 });
+
+test("history filters, member attribution and schedule", async () => {
+  const state = {
+    status: "running",
+    started_at: "2026-12-28T11:00:00Z",
+    finished_at: null,
+    rows_loaded: 0,
+    rows_rejected: 0,
+    error: null,
+    progress: null,
+    actor: { source: "member", identity: "123" },
+  };
+  const plan = { expression: "0 6 * * *", timezone: "UTC", next_run: "2026-12-29T06:00:00Z" };
+  const server = Bun.serve({
+    port: 0,
+    hostname: "127.0.0.1",
+    async fetch(req) {
+      const url = new URL(req.url);
+      if (url.pathname === "/v1/syncs/schedule") {
+        if (req.method === "PUT")
+          expect(await req.json()).toEqual({
+            expression: plan.expression,
+            timezone: plan.timezone,
+          });
+        return Response.json(plan);
+      }
+      if (req.method === "POST") {
+        expect(await req.json()).toEqual({ member: "123" });
+        return Response.json(state, { status: 202 });
+      }
+      expect(Object.fromEntries(url.searchParams)).toEqual({
+        from: "2026-12-28",
+        to: "2026-12-29",
+        offset: "2",
+      });
+      return Response.json({ items: [state], total: 3 });
+    },
+  });
+  try {
+    const client = new Client("owner", { baseUrl: String(server.url) });
+    expect((await client.startSyncAs("123")).status).toBe("running");
+    const page = await client.listSyncs({ from: "2026-12-28", to: "2026-12-29", offset: 2 });
+    expect(page.items[0]?.actor.identity).toBe("123");
+    const saved = await client.updateSyncSchedule(plan.expression, plan.timezone);
+    expect(saved.nextRun).toEqual(new Date(plan.next_run));
+    expect(await client.getSyncSchedule()).toEqual(saved);
+  } finally {
+    await server.stop(true);
+  }
+});
