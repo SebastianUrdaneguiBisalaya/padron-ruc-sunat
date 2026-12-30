@@ -13,7 +13,7 @@ import { registerSearch } from "./search.ts";
 
 /** Builds the MCP server of one request, whose tools use the key of that request. */
 function createServer(client: Client): McpServer {
-  const server = new McpServer({ name: "peru-ruc-lookup", version: "0.1.0" });
+  const server = new McpServer({ name: "peru-ruc-lookup", version: "0.2.0" });
   registerLookup(server, client);
   registerSearch(server, client);
   return server;

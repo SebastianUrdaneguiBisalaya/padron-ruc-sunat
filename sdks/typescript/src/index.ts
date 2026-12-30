@@ -1,5 +1,5 @@
 /** SDK version. Must match `version` in package.json. */
-export const VERSION = "0.1.0";
+export const VERSION = "0.2.0";
 export { Client } from "./client.ts";
 export {
   APIError,

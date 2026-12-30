@@ -1,6 +1,6 @@
 {
   "name": "peru-ruc-lookup",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "TypeScript SDK for the self-hosted peru-ruc-lookup API",
   "license": "MIT",
   "author": {

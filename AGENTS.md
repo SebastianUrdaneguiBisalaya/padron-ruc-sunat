@@ -8,7 +8,7 @@ Instructions for coding agents working in this repository.
 
 SUNAT only offers lookups through a web page protected by Cloudflare, which is unreliable to automate. SUNAT also publishes the full registry as a daily file, the *padrón reducido*. This project downloads that file on a schedule, loads it into SQLite, and serves lookups through an HTTP API that any person or company can deploy with Docker.
 
-Current state: version 0.1.0 of the API, the MCP server and the SDKs is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers tools to look up and search taxpayers; the three SDKs cover every operation of the API; and the web platform lets a team use all of it from the browser. The image of the platform is published from version 0.2.0. The [releases](#releases) section has the names and destinations.
+Current state: version 0.2.0 of the API, the MCP server, the web platform and the three SDKs is published. The API syncs the registry, answers lookups and manages API keys; the MCP server offers tools to look up and search taxpayers; the three SDKs cover every operation of the API; and the web platform lets a team use all of it from the browser. The [releases](#releases) section has the names and destinations.
 
 ## Hard rules
 
@@ -224,7 +224,7 @@ Save results in `benchmarks/` as `.txt` tables with: date, hardware, rows, file 
 
 ## Releases
 
-Pushing a tag releases the services or an SDK; ordinary pushes never publish.
+Pushing a tag releases the services or an SDK; ordinary pushes never publish. Only the maintainer decides when. Before a release, write its changes in `CHANGELOG.md`, with the ones that break something and the steps to update.
 
 | What | Tag | Destination |
 | --- | --- | --- |
