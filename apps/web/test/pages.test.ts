@@ -1,7 +1,8 @@
 import { Glob } from "bun";
 import { expect, test } from "bun:test";
+import { fileURLToPath } from "node:url";
 
-const app = new URL("../src/app/", import.meta.url).pathname;
+const app = fileURLToPath(new URL("../src/app/", import.meta.url));
 
 /** Pages and routes that people without a session can open. */
 const open = new Set(["[lang]/sign-in/page.tsx", "api/auth/[...all]/route.ts"]);
