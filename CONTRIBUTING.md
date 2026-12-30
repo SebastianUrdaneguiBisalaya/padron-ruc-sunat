@@ -55,11 +55,12 @@ another terminal, `make dev-mcp` starts the MCP server on port 3000.
 | `make install` | Install the dependencies of every workspace |
 | `make dev-api` | Run the API |
 | `make dev-mcp` | Run the MCP server and reload it on changes |
+| `make dev-www` | Run the landing page and reload it on changes |
 | `make format` | Format every language |
 | `make lint` | Check the format and lint every language |
 | `make typecheck` | Check the TypeScript and Python types |
 | `make test` | Run every test suite |
-| `make build` | Build the API binary and the TypeScript packages |
+| `make build` | Build the API binary, the TypeScript packages and the landing page |
 | `make check` | Run `lint`, `typecheck`, `test` and `build` |
 | `make bench` | [Benchmark](#benchmarks) a full sync |
 | `make clean` | Remove build output and tool caches |
@@ -73,6 +74,7 @@ another terminal, `make dev-mcp` starts the MCP server on port 3000.
 | --- | --- |
 | `apps/api` | HTTP API and registry sync (Go) |
 | `apps/mcp` | Optional MCP server (TypeScript) |
+| `apps/www` | Landing page (Next.js) |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Client SDKs |
 | `benchmarks` | Measured sync results |
 | `openapi.yaml` | API contract |

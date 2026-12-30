@@ -1,0 +1,46 @@
+@import "tailwindcss";
+
+@theme {
+  --color-ground: #f6f6f6;
+  --color-ink: #111111;
+  --color-tint: #e9e9e9;
+  --color-mute: #555555;
+  --color-line: #e4e4e4;
+  --color-step-1: #cccccc;
+  --color-step-2: #9c9c9c;
+  --color-step-3: #8f8f8f;
+  --color-step-4: #4a4a4a;
+
+  --shadow-hairline: 0 0 0 1px rgb(0 0 0 / 0.09);
+  --shadow-bar: 0 0 0 1px rgb(0 0 0 / 0.09), 0 10px 30px -18px rgb(0 0 0 / 0.35);
+}
+
+@theme inline {
+  --font-sans: var(--font-instrument), "Helvetica Neue", Arial, sans-serif;
+  --font-mono: var(--font-atkinson), ui-monospace, Menlo, monospace;
+}
+
+@layer base {
+  html {
+    background: var(--color-ground);
+    color: var(--color-ink);
+  }
+
+  a:focus-visible,
+  button:focus-visible,
+  [tabindex]:focus-visible {
+    outline: 3px solid currentColor;
+    outline-offset: 3px;
+  }
+
+  ::selection {
+    background: var(--color-ink);
+    color: #ffffff;
+  }
+
+  @media (prefers-reduced-motion: no-preference) {
+    html {
+      scroll-behavior: smooth;
+    }
+  }
+}
