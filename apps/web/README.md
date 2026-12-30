@@ -45,6 +45,12 @@ they invite the rest from the "Team" page. Enable one method or both. The platfo
 The accounts are in a SQLite file, `WEB_DATABASE_URL`. The code is in
 [`packages/auth`](../../packages/auth).
 
+## Bulk lookup
+
+The "Bulk lookup" page takes pasted RUCs, a CSV file or both, up to **10,000 RUCs** and **5 MB**. The
+file is read in the browser and is not stored on the server. The list is looked up in parts of 100,
+and the results can be exported as CSV.
+
 ## Structure
 
 | Path | Content |

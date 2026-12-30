@@ -1,7 +1,7 @@
 import { expect, test } from "bun:test";
 
 import { searchSchema } from "../src/features/taxpayers/schemas.ts";
-import { conditionTone, statusTone } from "../src/features/taxpayers/tones.ts";
+import { conditionTone, statusTone } from "../src/utils/tones.ts";
 
 test("a search is a RUC or a name", () => {
   const accepted = [

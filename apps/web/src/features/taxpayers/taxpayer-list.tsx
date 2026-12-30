@@ -9,12 +9,13 @@ import { ListEmpty, ListLoading } from "@/components/list-state";
 import { Pager } from "@/components/pager";
 import { StatusBadge } from "@/components/status-badge";
 import { useLang } from "@/providers/lang-provider";
+import { isRuc } from "@/utils/taxpayer";
+import type { Taxpayer } from "@/utils/taxpayer";
+import { conditionTone, statusTone } from "@/utils/tones";
 
 import { useTaxpayers } from "./queries";
-import { PAGE_SIZE, isRuc, searchSchema } from "./schemas";
-import type { Taxpayer } from "./schemas";
+import { PAGE_SIZE, searchSchema } from "./schemas";
 import { TaxpayerFailed } from "./taxpayer-failed";
-import { conditionTone, statusTone } from "./tones";
 
 interface TaxpayerListProps {
   search: string;

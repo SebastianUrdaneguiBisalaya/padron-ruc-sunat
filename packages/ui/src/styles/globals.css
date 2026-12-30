@@ -178,4 +178,8 @@
   html {
     @apply font-sans;
   }
+  /* Tailwind leaves the arrow on buttons. */
+  :is(button, [role="button"]):not(:disabled, [aria-disabled="true"]) {
+    cursor: pointer;
+  }
 }

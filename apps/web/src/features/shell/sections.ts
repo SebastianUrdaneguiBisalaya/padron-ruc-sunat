@@ -1,10 +1,10 @@
 import type { Permission } from "@peru-ruc-lookup/auth/roles";
-import { Search, Users } from "lucide-react";
+import { ListChecks, Search, Users } from "lucide-react";
 import type { LucideIcon } from "lucide-react";
 
 interface Section {
   path: string;
-  name: "taxpayers" | "team";
+  name: "taxpayers" | "bulk" | "team";
   icon: LucideIcon;
   /** What a member needs to see it. The page checks it again on the server. */
   permission: Permission;
@@ -13,5 +13,6 @@ interface Section {
 /** The pages of the menu, in order. Each one has its name in the texts of the shell. */
 export const sections: Section[] = [
   { path: "/", name: "taxpayers", icon: Search, permission: "platform:use" },
+  { path: "/bulk", name: "bulk", icon: ListChecks, permission: "platform:use" },
   { path: "/team", name: "team", icon: Users, permission: "team:manage" },
 ];

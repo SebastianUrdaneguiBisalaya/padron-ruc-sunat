@@ -38,6 +38,12 @@ test("a failed operation shows its error and not its message", async () => {
   expect(failure.mock.lastCall?.[1]).toEqual({ id: "sign-in:no_access" });
 });
 
+test("a cancelled operation shows nothing", async () => {
+  await run(() => Promise.reject(new DOMException("", "AbortError")), "Saved");
+  expect(success).not.toHaveBeenCalled();
+  expect(failure).not.toHaveBeenCalled();
+});
+
 test("the same error in several queries has one identifier, so it shows once", async () => {
   const client = createQueryClient();
   await Promise.allSettled(
