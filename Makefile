@@ -1,5 +1,5 @@
 .DEFAULT_GOAL := help
-.PHONY: help install dev-api dev-mcp dev-web dev-www format lint typecheck test check build clean up up-mcp down logs ps
+.PHONY: help install dev-api dev-mcp dev-web dev-www ui-add format lint typecheck test check build clean up up-mcp down logs ps
 
 help: ## List the available targets
 	@grep -E '^[a-z-]+:.*##' $(MAKEFILE_LIST) | awk -F ':.*## ' '{printf "%-10s %s\n", $$1, $$2}'
@@ -24,6 +24,16 @@ dev-web: ## Run the web platform locally with reload
 
 dev-www: ## Run the landing page locally with reload
 	bun run --cwd apps/www dev
+
+# The names after "ui-add" are components, not targets.
+ifeq (ui-add,$(firstword $(MAKECMDGOALS)))
+UI_COMPONENTS := $(wordlist 2,$(words $(MAKECMDGOALS)),$(MAKECMDGOALS))
+$(eval .PHONY: $(UI_COMPONENTS))
+$(eval $(UI_COMPONENTS):;@:)
+endif
+
+ui-add: ## Add shadcn/ui components to packages/ui: make ui-add button input
+	@bun run --cwd packages/ui add $(UI_COMPONENTS)
 
 format: ## Format every language
 	bun run format

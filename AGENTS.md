@@ -17,6 +17,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 - **Pin exact versions** of third-party packages. Commit `bun.lock`, `uv.lock` and `go.sum`.
 - **Never commit** secrets, databases or padrón files.
 - **Do not add a dependency** the standard library covers reasonably well.
+- **Never download or write UI components.** Only the maintainer adds them to `packages/ui`, with `make ui-add <names>`. Reuse the ones that are there and build the views by combining them. If one is missing, stop, say which one, and continue when the maintainer has added it.
 - Run `make check` before saying that a change is finished.
 
 ## Structure
@@ -29,6 +30,7 @@ Current state: version 0.1.0 of everything is published. The API syncs the regis
 | `apps/mcp` | Optional MCP server (TypeScript, Bun) |
 | `apps/web` | Web platform for the team of a deployment (Next.js, Tailwind CSS). Under development. |
 | `apps/www` | Landing page (Next.js, Tailwind CSS), in English and Spanish |
+| `packages/ui` | shadcn/ui components, styles and themes that `apps/web` uses |
 | `sdks/typescript`, `sdks/python`, `sdks/go` | Published SDKs, each with its own README |
 | `openapi.yaml` | API contract |
 | `Dockerfile`, `docker-compose.yml` | Images of the API and the MCP server, and their deployment |
@@ -159,6 +161,7 @@ Go:
 ## Web platform
 
 - `src/features` has one folder per feature, with everything that only it uses. Pages in `src/app` only join them. What several features share goes to `src/providers`, `src/lib` or `src/utils`; a feature never imports from another one.
+- The components, colours and fonts come from `packages/ui`, a shadcn/ui package with the preset `buFz2Se`. Use its colour names, such as `bg-background` and `text-muted-foreground`, and never fixed colours, so that the light and dark themes work.
 - It runs on port 3001 in development, next to the landing page and the MCP server.
 
 ## Landing page
