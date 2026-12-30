@@ -10,6 +10,7 @@
     "typecheck": "next typegen && tsc -p tsconfig.json"
   },
   "dependencies": {
+    "@peru-ruc-lookup/i18n": "workspace:*",
     "@ridemountainpig/svgl-react": "catalog:",
     "gsap": "catalog:",
     "lucide-react": "catalog:",

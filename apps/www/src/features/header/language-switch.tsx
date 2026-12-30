@@ -1,9 +1,7 @@
 import Link from "next/link";
 
-import { langs } from "@/shared/i18n";
-import type { Lang, Localized } from "@/shared/i18n";
-
-const names: Localized<string> = { es: "Español", en: "English" };
+import { langNames, langs } from "@/shared/i18n";
+import type { Lang } from "@/shared/i18n";
 
 export function LanguageSwitch({ lang, label }: { lang: Lang; label: string }) {
   return (
@@ -14,7 +12,7 @@ export function LanguageSwitch({ lang, label }: { lang: Lang; label: string }) {
           href={`/?lang=${option}`}
           hrefLang={option}
           lang={option}
-          aria-label={names[option]}
+          aria-label={langNames[option]}
           aria-current={option === lang ? "true" : undefined}
           // Keep the reader where they are when only the language changes.
           scroll={false}
